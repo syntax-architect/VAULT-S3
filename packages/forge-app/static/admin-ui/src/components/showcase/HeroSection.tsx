@@ -116,17 +116,16 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
       mm.add('(prefers-reduced-motion: no-preference)', () => {
         gsap.fromTo(
           frameRef.current,
-          { y: 40, scale: 0.968 },
+          { y: 26 },
           {
             y: 0,
-            scale: 1,
             ease: 'none',
+            force3D: true,
             scrollTrigger: {
               trigger: heroRef.current,
               start: 'top top',
-              end: 'bottom top',
-              scrub: 0.55,
-              invalidateOnRefresh: true,
+              end: 'bottom 25%',
+              scrub: true,
             },
           }
         );
@@ -156,7 +155,6 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             aria-label="VaultS3 home"
           >
             <BrandMark size={24} showWordmark />
-            <span className="vs3-brand-ver">v2.0</span>
           </button>
 
           <nav className="vs3-nav-links" aria-label="Primary sections">

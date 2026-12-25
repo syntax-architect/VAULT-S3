@@ -150,5 +150,7 @@ export function isHeavyMutationRoute(method: string, urlPath: string): boolean {
   if (upperMethod === 'POST' && /^\/api\/v1\/restores\/[^/]+\/execute$/.test(pathOnly)) return true;
   if (upperMethod === 'GET' && pathOnly === '/api/v1/compliance/soc2-pdf') return true;
   if (upperMethod === 'POST' && /^\/api\/v1\/snapshots\/[^/]+\/verify-integrity$/.test(pathOnly)) return true;
+  if (upperMethod === 'GET' && pathOnly === '/api/v1/snapshots/compare') return true;
+  if (upperMethod === 'GET' && /^\/api\/v1\/snapshots\/[^/]+\/export-bundle$/.test(pathOnly)) return true;
   return false;
 }

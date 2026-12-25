@@ -34,6 +34,7 @@ function resolveVendorChunk(id: string): string | undefined {
 
 export default defineConfig({
   root: __dirname,
+  envDir: path.resolve(__dirname, '../../../..'),
   base: './',
   plugins: [react()],
   build: {

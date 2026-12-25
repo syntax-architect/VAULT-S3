@@ -4,6 +4,8 @@ import {
   Bell,
   Cloud,
   Database,
+  FileCheck2,
+  GitCompare,
   Globe,
   History,
   LayoutDashboard,
@@ -47,6 +49,12 @@ const ShowcasePage = lazy(() =>
 const SnapshotBrowser = lazy(() =>
   import('./components/SnapshotBrowser').then((m) => ({ default: m.SnapshotBrowser }))
 );
+const CompareDrift = lazy(() =>
+  import('./components/CompareDrift').then((m) => ({ default: m.CompareDrift }))
+);
+const ComplianceCenter = lazy(() =>
+  import('./components/ComplianceCenter').then((m) => ({ default: m.ComplianceCenter }))
+);
 const SetupWizard = lazy(() =>
   import('./components/SetupWizard').then((m) => ({ default: m.SetupWizard }))
 );
@@ -63,14 +71,16 @@ const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
 );
 
-type TabKey = 'overview' | 'snapshots' | 'restore' | 'setup' | 'settings' | 'access';
+type TabKey = 'overview' | 'snapshots' | 'compare' | 'restore' | 'compliance' | 'setup' | 'settings' | 'access';
 type RouteMode = 'showcase' | 'console';
 type ThemeMode = 'dark' | 'light';
 
 const TAB_LABELS: Record<TabKey, string> = {
   overview: 'Overview',
   snapshots: 'Snapshots',
+  compare: 'Compare & drift',
   restore: 'Restore',
+  compliance: 'Compliance & audit',
   setup: 'Storage setup',
   settings: 'Schedules & alerts',
   access: 'Access & sessions',
@@ -297,8 +307,10 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (route !== 'console') return;
+    if (hasLoadedOnceRef.current) return;
     void loadAll();
-  }, [loadAll]);
+  }, [route, loadAll]);
 
   const handleOpenCmdk = useCallback(() => {
     setCmdkMounted(true);
@@ -352,10 +364,12 @@ export const App: React.FC = () => {
   const navOperations: Array<{ key: TabKey; label: string; icon: React.ReactNode }> = [
     { key: 'overview', label: 'Overview', icon: <LayoutDashboard size={16} strokeWidth={1.5} /> },
     { key: 'snapshots', label: 'Snapshots', icon: <Database size={16} strokeWidth={1.5} /> },
+    { key: 'compare', label: 'Compare & drift', icon: <GitCompare size={16} strokeWidth={1.5} /> },
     { key: 'restore', label: 'Restore', icon: <History size={16} strokeWidth={1.5} /> },
   ];
 
   const navConfig: Array<{ key: TabKey; label: string; icon: React.ReactNode }> = [
+    { key: 'compliance', label: 'Compliance & audit', icon: <FileCheck2 size={16} strokeWidth={1.5} /> },
     { key: 'setup', label: 'Storage setup', icon: <Cloud size={16} strokeWidth={1.5} /> },
     { key: 'settings', label: 'Schedules & alerts', icon: <Settings size={16} strokeWidth={1.5} /> },
     { key: 'access', label: 'Access & sessions', icon: <ShieldCheck size={16} strokeWidth={1.5} /> },
@@ -633,6 +647,31 @@ export const App: React.FC = () => {
                               openRestoreModal(runId, { issueKey: key, scope: 'single_issue' })
                             }
                             onOpenRestoreSnapshot={(runId) => openRestoreModal(runId, { scope: 'project' })}
+                            onOpenCompare={(runId) => {
+                              setFocusedSnapshotId(runId);
+                              setTab('compare');
+                            }}
+                          />
+                        </Suspense>
+                      )}
+
+                      {tab === 'compare' && (
+                        <Suspense fallback={<ViewSkeleton variant="panel" />}>
+                          <CompareDrift
+                            runs={overview?.recentRuns ?? []}
+                            initialTargetRunId={focusedSnapshotId}
+                            onOpenRestoreIssue={(runId, key) =>
+                              openRestoreModal(runId, { issueKey: key, scope: 'single_issue' })
+                            }
+                          />
+                        </Suspense>
+                      )}
+
+                      {tab === 'compliance' && (
+                        <Suspense fallback={<ViewSkeleton variant="panel" />}>
+                          <ComplianceCenter
+                            downloadingPdf={downloadingPdf}
+                            onDownloadPdf={handleDownloadPdf}
                           />
                         </Suspense>
                       )}

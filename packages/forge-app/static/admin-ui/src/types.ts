@@ -319,3 +319,103 @@ export interface AuthMeDto {
   tenant: TenantInfo & { clerkOrgId?: string | null };
   session: UserSessionDto | null;
 }
+
+export interface SnapshotIntegrityResultDto {
+  runId: string;
+  verified: boolean;
+  checkedFiles: number;
+  mismatchedFiles: Array<{ key: string; expectedSha256: string; actualSha256: string }>;
+  missingFiles: string[];
+  manifestHashMatches: boolean;
+  checkedAt: string;
+}
+
+export type DriftSeverity = 'critical' | 'warning' | 'info';
+export type DriftChangeType = 'added' | 'removed' | 'modified';
+
+export interface ConfigDriftItemDto {
+  category: string;
+  id: string;
+  name: string;
+  changeType: DriftChangeType;
+  severity: DriftSeverity;
+  summary: string;
+  changedKeys?: string[];
+}
+
+export interface SnapshotIssueChangeDto {
+  issueKey: string;
+  projectKey: string;
+  issueType: string;
+  changeType: DriftChangeType;
+  summary: string;
+  previousSummary?: string;
+  changedFields: string[];
+  previousStatus?: string;
+  currentStatus?: string;
+}
+
+export interface SnapshotCompareReportDto {
+  baseRunId: string;
+  targetRunId: string;
+  baseCompletedAt: string;
+  targetCompletedAt: string;
+  generatedAt: string;
+  summary: {
+    issuesAdded: number;
+    issuesRemoved: number;
+    issuesModified: number;
+    configAdded: number;
+    configRemoved: number;
+    configModified: number;
+    criticalDriftCount: number;
+    warningDriftCount: number;
+  };
+  issueChanges: SnapshotIssueChangeDto[];
+  configDrift: ConfigDriftItemDto[];
+  truncated: boolean;
+}
+
+export interface ComplianceControlItemDto {
+  id: string;
+  framework: 'SOC 2' | 'ISO 27001' | 'GDPR' | 'Ransomware';
+  control: string;
+  detail: string;
+  status: 'pass' | 'warning' | 'fail';
+}
+
+export interface CompliancePostureDto {
+  generatedAt: string;
+  overallScorePct: number;
+  grade: 'A+' | 'A' | 'B' | 'C' | 'D';
+  rpoRto: {
+    targetRpoHours: number;
+    measuredRpoHours: number | null;
+    rpoCompliant: boolean;
+    targetRtoMinutes: number;
+    avgBackupDurationMinutes: number | null;
+    maxBackupDurationMinutes: number | null;
+    rtoBaselineHealthy: boolean;
+    lastRestoreDrillAt: string | null;
+    daysSinceLastRestoreDrill: number | null;
+    restoreDrillHealthy: boolean;
+  };
+  health30dPct: number;
+  health90dPct: number;
+  dedupSavingsPct: number;
+  totalProtectedIssues: number;
+  configCoverageCategories: number;
+  configCoverageTotal: number;
+  controls: ComplianceControlItemDto[];
+  auditEventsCount: number;
+}
+
+export interface AuditLogDto {
+  id: string;
+  actorAccountId: string;
+  action: string;
+  resourceType: string;
+  resourceId?: string | null;
+  details?: Record<string, string | number | boolean | null>;
+  createdAt: string;
+}

@@ -158,6 +158,33 @@ resolver.define<{ runId: string; q?: string; project?: string }>(
   }
 );
 
+resolver.define<{ runId: string }>('verifySnapshotIntegrity', async ({ context, payload }) => {
+  const runId = encodePathSegment(payload?.runId, 'runId');
+  return forwardJson(context, 'POST', `/api/v1/snapshots/${runId}/verify-integrity`, {});
+});
+
+resolver.define<{ baseRunId: string; targetRunId: string }>(
+  'compareSnapshots',
+  async ({ context, payload }) => {
+    const baseRunId = encodePathSegment(payload?.baseRunId, 'baseRunId');
+    const targetRunId = encodePathSegment(payload?.targetRunId, 'targetRunId');
+    return forwardJson(
+      context,
+      'GET',
+      `/api/v1/snapshots/compare?baseRunId=${baseRunId}&targetRunId=${targetRunId}`
+    );
+  }
+);
+
+resolver.define<{ runId: string }>('exportOfflineBundle', async ({ context, payload }) => {
+  const runId = encodePathSegment(payload?.runId, 'runId');
+  return forwardJson(context, 'GET', `/api/v1/snapshots/${runId}/export-bundle`);
+});
+
+resolver.define('getCompliancePosture', async ({ context }) =>
+  forwardJson(context, 'GET', '/api/v1/compliance/posture')
+);
+
 // Granular Restore (Dry-Run First)
 resolver.define('listRestores', async ({ context }) =>
   forwardJson(context, 'GET', '/api/v1/restores')

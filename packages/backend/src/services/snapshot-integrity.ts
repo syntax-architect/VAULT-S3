@@ -172,21 +172,31 @@ export class SnapshotIntegrityVerifier {
       }
     }
 
-    for (const [artifactKey, expectedSha] of checksumEntries.entries()) {
-      const result = await computeStreamSha256(storage, artifactKey, false);
-      if (!result.exists || !result.sha256) {
-        missingFiles.push(artifactKey);
-        continue;
+    const entries = Array.from(checksumEntries.entries());
+    const concurrency = Math.min(6, Math.max(1, entries.length));
+    let cursor = 0;
+
+    const verifyWorkers = Array.from({ length: concurrency }, async () => {
+      while (true) {
+        const idx = cursor++;
+        if (idx >= entries.length) return;
+        const [artifactKey, expectedSha] = entries[idx]!;
+        const result = await computeStreamSha256(storage, artifactKey, false);
+        if (!result.exists || !result.sha256) {
+          missingFiles.push(artifactKey);
+          continue;
+        }
+        checkedFiles += 1;
+        if (!hashesEqualConstantTime(result.sha256, expectedSha)) {
+          mismatchedFiles.push({
+            key: artifactKey,
+            expectedSha256: expectedSha,
+            actualSha256: result.sha256
+          });
+        }
       }
-      checkedFiles += 1;
-      if (!hashesEqualConstantTime(result.sha256, expectedSha)) {
-        mismatchedFiles.push({
-          key: artifactKey,
-          expectedSha256: expectedSha,
-          actualSha256: result.sha256
-        });
-      }
-    }
+    });
+    await Promise.all(verifyWorkers);
 
     return {
       runId: params.runId,

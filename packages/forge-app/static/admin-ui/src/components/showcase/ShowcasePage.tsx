@@ -25,11 +25,6 @@ const LenisScrollTriggerSync: React.FC<{ paused: boolean }> = ({ paused }) => {
 
   useEffect(() => {
     if (!lenis) return;
-    ScrollTrigger.refresh();
-  }, [lenis]);
-
-  useEffect(() => {
-    if (!lenis) return;
     if (paused) {
       lenis.stop();
     } else {
@@ -67,19 +62,19 @@ export const ShowcasePage: React.FC<ShowcasePageProps> = ({
           {
             scaleX: 1,
             ease: 'none',
+            force3D: true,
             scrollTrigger: {
               trigger: pageRef.current,
               start: 'top top',
               end: 'bottom bottom',
-              scrub: 0.15,
-              invalidateOnRefresh: true,
+              scrub: true,
             },
           }
         );
       });
     }
 
-    const refreshTimer = window.setTimeout(() => ScrollTrigger.refresh(), 140);
+    const refreshTimer = window.setTimeout(() => ScrollTrigger.refresh(), 220);
 
     return () => {
       window.clearTimeout(refreshTimer);
@@ -89,11 +84,15 @@ export const ShowcasePage: React.FC<ShowcasePageProps> = ({
     };
   }, []);
 
+  const handleLayoutChange = useCallback(() => {
+    window.setTimeout(() => ScrollTrigger.refresh(), 280);
+  }, []);
+
   const handleNavigate = useCallback((targetId: string) => {
     const lenis = lenisRef.current?.lenis;
     if (targetId === 'top') {
       if (lenis) {
-        lenis.scrollTo(0, { duration: 0.9 });
+        lenis.scrollTo(0, { duration: 0.75 });
       } else {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
@@ -104,7 +103,7 @@ export const ShowcasePage: React.FC<ShowcasePageProps> = ({
     if (!el) return;
 
     if (lenis) {
-      lenis.scrollTo(el, { offset: -64, duration: 0.9 });
+      lenis.scrollTo(el, { offset: -64, duration: 0.75 });
     } else {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
@@ -117,7 +116,9 @@ export const ShowcasePage: React.FC<ShowcasePageProps> = ({
       options={{
         autoRaf: false,
         smoothWheel: true,
-        lerp: 0.09,
+        lerp: 0.12,
+        wheelMultiplier: 1,
+        touchMultiplier: 1.5,
       }}
     >
       <div ref={pageRef} className="vs3-showcase" data-showcase-theme={theme}>
@@ -139,7 +140,7 @@ export const ShowcasePage: React.FC<ShowcasePageProps> = ({
         <main>
           <ArchitecturePipeline />
           <InteractiveDiffTeaser onOpenConsole={onOpenConsole} />
-          <PricingComparison />
+          <PricingComparison onLayoutChange={handleLayoutChange} />
         </main>
 
         <footer className="vs3-footer">

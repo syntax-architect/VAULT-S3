@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import {
   Check,
   Cloud,
@@ -191,44 +191,19 @@ export const ArchitecturePipeline: React.FC = () => {
         gsap.set(railEl, { scaleY: 1 });
       });
 
-      mm.add('(prefers-reduced-motion: no-preference) and (min-width: 1024px)', () => {
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
         gsap.fromTo(
           railEl,
           { scaleY: 0 },
           {
             scaleY: 1,
             ease: 'none',
+            force3D: true,
             scrollTrigger: {
               trigger: trackEl,
-              start: 'top 68%',
-              end: 'bottom 42%',
-              scrub: 0.45,
-              invalidateOnRefresh: true,
-              onUpdate: (self) => {
-                const next = Math.min(
-                  PIPELINE_STEPS.length - 1,
-                  Math.floor(self.progress * PIPELINE_STEPS.length)
-                );
-                setActiveStep((prev) => (prev === next ? prev : next));
-              },
-            },
-          }
-        );
-      });
-
-      mm.add('(prefers-reduced-motion: no-preference) and (max-width: 1023px)', () => {
-        gsap.fromTo(
-          railEl,
-          { scaleY: 0 },
-          {
-            scaleY: 1,
-            ease: 'none',
-            scrollTrigger: {
-              trigger: trackEl,
-              start: 'top 78%',
-              end: 'bottom 55%',
-              scrub: 0.4,
-              invalidateOnRefresh: true,
+              start: 'top 72%',
+              end: 'bottom 48%',
+              scrub: true,
             },
           }
         );
@@ -314,40 +289,32 @@ export const ArchitecturePipeline: React.FC = () => {
           </div>
 
           <div className="vs3-pipeline-right">
-            {/* Interactive Stage Payload / Guarantee Card */}
+            {/* Interactive Stage Payload / Guarantee Card (fixed height — zero scroll/click jitter) */}
             <div className="vs3-stage-detail" aria-live="polite">
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.div
-                  key={selectedStage.num}
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.2, ease: VAULT_EASE }}
-                >
-                  <div className="vs3-stage-detail-head">
-                    <span className="vs3-stage-detail-title">{selectedStage.detailTitle}</span>
-                    <span className="vs3-stage-detail-pill">Step {selectedStage.num} / 04</span>
-                  </div>
-                  <pre className="vs3-stage-payload">
-                    <code>
-                      {selectedStage.detailPayload.split('\n').map((line, i) => (
-                        <React.Fragment key={i}>
-                          {line.trimStart().startsWith('#') ? (
-                            <span className="vs3-tok-comment">{line}</span>
-                          ) : (
-                            line
-                          )}
-                          {'\n'}
-                        </React.Fragment>
-                      ))}
-                    </code>
-                  </pre>
-                  <div className="vs3-stage-detail-foot">
-                    <ShieldCheck size={13} strokeWidth={1.5} style={{ color: 'var(--sc-accent)', flexShrink: 0 }} />
-                    <span>{selectedStage.detailGuarantee}</span>
-                  </div>
-                </motion.div>
-              </AnimatePresence>
+              <div className="vs3-stage-detail-head">
+                <span className="vs3-stage-detail-title">{selectedStage.detailTitle}</span>
+                <span className="vs3-stage-detail-pill">Step {selectedStage.num} / 04</span>
+              </div>
+              <div className="vs3-stage-payload-slot">
+                <pre key={selectedStage.num} className="vs3-stage-payload vs3-fade-swap">
+                  <code>
+                    {selectedStage.detailPayload.split('\n').map((line, i) => (
+                      <React.Fragment key={i}>
+                        {line.trimStart().startsWith('#') ? (
+                          <span className="vs3-tok-comment">{line}</span>
+                        ) : (
+                          line
+                        )}
+                        {'\n'}
+                      </React.Fragment>
+                    ))}
+                  </code>
+                </pre>
+              </div>
+              <div className="vs3-stage-detail-foot">
+                <ShieldCheck size={13} strokeWidth={1.5} style={{ color: 'var(--sc-accent)', flexShrink: 0 }} />
+                <span>{selectedStage.detailGuarantee}</span>
+              </div>
             </div>
 
             {/* IAM Policy Inspector Panel */}
@@ -393,34 +360,17 @@ export const ArchitecturePipeline: React.FC = () => {
                   className="vs3-btn vs3-btn--ghost vs3-copy-btn"
                   onClick={handleCopy}
                 >
-                  <AnimatePresence mode="wait" initial={false}>
-                    {copied ? (
-                      <motion.span
-                        key="copied"
-                        className="vs3-copy-inner"
-                        initial={{ opacity: 0, scale: 0.9 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.9 }}
-                        transition={{ duration: 0.14 }}
-                        style={{ color: 'var(--sc-accent)' }}
-                      >
-                        <Check size={13} strokeWidth={1.75} />
-                        <span>Copied</span>
-                      </motion.span>
-                    ) : (
-                      <motion.span
-                        key="copy"
-                        className="vs3-copy-inner"
-                        initial={{ opacity: 0, scale: 0.9 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.9 }}
-                        transition={{ duration: 0.14 }}
-                      >
-                        <Copy size={13} strokeWidth={1.5} />
-                        <span>Copy policy</span>
-                      </motion.span>
-                    )}
-                  </AnimatePresence>
+                  {copied ? (
+                    <span className="vs3-copy-inner" style={{ color: 'var(--sc-accent)' }}>
+                      <Check size={13} strokeWidth={1.75} />
+                      <span>Copied</span>
+                    </span>
+                  ) : (
+                    <span className="vs3-copy-inner">
+                      <Copy size={13} strokeWidth={1.5} />
+                      <span>Copy policy</span>
+                    </span>
+                  )}
                 </button>
               </div>
 

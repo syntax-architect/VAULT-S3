@@ -3,6 +3,7 @@ import {
   GetBucketEncryptionCommand,
   GetBucketVersioningCommand,
   GetObjectCommand,
+  GetObjectLockConfigurationCommand,
   HeadObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
@@ -519,7 +520,11 @@ export class AwsS3Adapter implements StorageAdapter {
     }
 
     let encryptionVerified = false;
+    let encryptionAlgorithm: string | null = null;
     let versioningVerified = false;
+    let objectLockVerified = false;
+    let objectLockMode: 'GOVERNANCE' | 'COMPLIANCE' | null = null;
+    let objectLockRetentionDays: number | null = null;
     let writeVerified = false;
     const errors: string[] = [];
 
@@ -533,7 +538,10 @@ export class AwsS3Adapter implements StorageAdapter {
         };
       };
       const rules = enc.ServerSideEncryptionConfiguration?.Rules ?? [];
-      encryptionVerified = rules.some((r) => Boolean(r.ApplyServerSideEncryptionByDefault?.SSEAlgorithm));
+      const firstAlgo = rules.find((r) => Boolean(r.ApplyServerSideEncryptionByDefault?.SSEAlgorithm))
+        ?.ApplyServerSideEncryptionByDefault?.SSEAlgorithm;
+      encryptionVerified = Boolean(firstAlgo);
+      encryptionAlgorithm = firstAlgo ?? null;
     } catch (err) {
       errors.push(`Encryption check: ${sanitizeStorageError(err)}`);
     }
@@ -546,6 +554,32 @@ export class AwsS3Adapter implements StorageAdapter {
       versioningVerified = ver.Status === 'Enabled';
     } catch (err) {
       errors.push(`Versioning check: ${sanitizeStorageError(err)}`);
+    }
+
+    // Optional WORM / S3 Object Lock check (never fails verification if bucket doesn't enable Object Lock)
+    try {
+      const lock = (await withStorageRetry(
+        () => client.send(new GetObjectLockConfigurationCommand({ Bucket: this.bucketName })),
+        this.retryOptions,
+      )) as {
+        ObjectLockConfiguration?: {
+          ObjectLockEnabled?: string;
+          Rule?: { DefaultRetention?: { Mode?: string; Days?: number; Years?: number } };
+        };
+      };
+      const cfg = lock.ObjectLockConfiguration;
+      if (cfg?.ObjectLockEnabled === 'Enabled') {
+        objectLockVerified = true;
+        const mode = cfg.Rule?.DefaultRetention?.Mode;
+        objectLockMode = mode === 'COMPLIANCE' || mode === 'GOVERNANCE' ? mode : null;
+        if (typeof cfg.Rule?.DefaultRetention?.Days === 'number') {
+          objectLockRetentionDays = cfg.Rule.DefaultRetention.Days;
+        } else if (typeof cfg.Rule?.DefaultRetention?.Years === 'number') {
+          objectLockRetentionDays = cfg.Rule.DefaultRetention.Years * 365;
+        }
+      }
+    } catch {
+      // Bucket may not have Object Lock enabled or role may not yet include GetBucketObjectLockConfiguration
     }
 
     try {
@@ -563,7 +597,11 @@ export class AwsS3Adapter implements StorageAdapter {
 
     return {
       encryptionVerified,
+      encryptionAlgorithm,
       versioningVerified,
+      objectLockVerified,
+      objectLockMode,
+      objectLockRetentionDays,
       writeVerified,
       noDeleteConfirmed: true,
       ...(errors.length > 0 ? { error: errors.join('; ') } : {}),

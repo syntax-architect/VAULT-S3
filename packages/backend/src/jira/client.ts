@@ -624,6 +624,134 @@ export class JiraV3Client {
     return sprints;
   }
 
+  // ---------- Deep Configuration Backup APIs (optional / graceful) ----------
+
+  async getWorkflows(): Promise<Record<string, unknown>[]> {
+    const workflows: Record<string, unknown>[] = [];
+    let offset = 0;
+    const pageSize = 50;
+    while (true) {
+      const res = await this.requestJson<{ values?: Record<string, unknown>[]; isLast?: boolean; total?: number }>(
+        `/rest/api/3/workflow/search?startAt=${offset}&maxResults=${pageSize}&expand=transitions,statuses`,
+        {},
+        { allowNotFound: true },
+      );
+      if (!res || !Array.isArray(res.values) || res.values.length === 0) break;
+      workflows.push(...res.values);
+      if (res.isLast === true || (typeof res.total === 'number' && workflows.length >= res.total)) break;
+      offset += res.values.length;
+    }
+    return workflows;
+  }
+
+  async getScreens(): Promise<Record<string, unknown>[]> {
+    const screens: Record<string, unknown>[] = [];
+    let offset = 0;
+    const pageSize = 100;
+    while (true) {
+      const res = await this.requestJson<{ values?: Record<string, unknown>[]; isLast?: boolean; total?: number }>(
+        `/rest/api/3/screens?startAt=${offset}&maxResults=${pageSize}`,
+        {},
+        { allowNotFound: true },
+      );
+      if (!res || !Array.isArray(res.values) || res.values.length === 0) break;
+      screens.push(...res.values);
+      if (res.isLast === true || (typeof res.total === 'number' && screens.length >= res.total)) break;
+      offset += res.values.length;
+    }
+    return screens;
+  }
+
+  async getScreenSchemes(): Promise<Record<string, unknown>[]> {
+    const schemes: Record<string, unknown>[] = [];
+    let offset = 0;
+    const pageSize = 50;
+    while (true) {
+      const res = await this.requestJson<{ values?: Record<string, unknown>[]; isLast?: boolean; total?: number }>(
+        `/rest/api/3/screenscheme?startAt=${offset}&maxResults=${pageSize}`,
+        {},
+        { allowNotFound: true },
+      );
+      if (!res || !Array.isArray(res.values) || res.values.length === 0) break;
+      schemes.push(...res.values);
+      if (res.isLast === true || (typeof res.total === 'number' && schemes.length >= res.total)) break;
+      offset += res.values.length;
+    }
+    return schemes;
+  }
+
+  async getPermissionSchemes(): Promise<Record<string, unknown>[]> {
+    const res = await this.requestJson<{ permissionSchemes?: Record<string, unknown>[] }>(
+      '/rest/api/3/permissionscheme?expand=permissions',
+      {},
+      { allowNotFound: true },
+    );
+    return Array.isArray(res?.permissionSchemes) ? res.permissionSchemes : [];
+  }
+
+  async getNotificationSchemes(): Promise<Record<string, unknown>[]> {
+    const schemes: Record<string, unknown>[] = [];
+    let offset = 0;
+    const pageSize = 50;
+    while (true) {
+      const res = await this.requestJson<{ values?: Record<string, unknown>[]; isLast?: boolean; total?: number }>(
+        `/rest/api/3/notificationscheme?startAt=${offset}&maxResults=${pageSize}&expand=all`,
+        {},
+        { allowNotFound: true },
+      );
+      if (!res || !Array.isArray(res.values) || res.values.length === 0) break;
+      schemes.push(...res.values);
+      if (res.isLast === true || (typeof res.total === 'number' && schemes.length >= res.total)) break;
+      offset += res.values.length;
+    }
+    return schemes;
+  }
+
+  async getFilters(): Promise<Record<string, unknown>[]> {
+    const filters: Record<string, unknown>[] = [];
+    let offset = 0;
+    const pageSize = 50;
+    while (true) {
+      const res = await this.requestJson<{ values?: Record<string, unknown>[]; isLast?: boolean; total?: number }>(
+        `/rest/api/3/filter/search?startAt=${offset}&maxResults=${pageSize}&expand=jql,owner,sharePermissions`,
+        {},
+        { allowNotFound: true },
+      );
+      if (!res || !Array.isArray(res.values) || res.values.length === 0) break;
+      filters.push(...res.values);
+      if (res.isLast === true || (typeof res.total === 'number' && filters.length >= res.total)) break;
+      offset += res.values.length;
+    }
+    return filters;
+  }
+
+  async getDashboards(): Promise<Record<string, unknown>[]> {
+    const dashboards: Record<string, unknown>[] = [];
+    let offset = 0;
+    const pageSize = 50;
+    while (true) {
+      const res = await this.requestJson<{ values?: Record<string, unknown>[]; isLast?: boolean; total?: number }>(
+        `/rest/api/3/dashboard/search?startAt=${offset}&maxResults=${pageSize}&expand=description,owner,sharePermissions`,
+        {},
+        { allowNotFound: true },
+      );
+      if (!res || !Array.isArray(res.values) || res.values.length === 0) break;
+      dashboards.push(...res.values);
+      if (res.isLast === true || (typeof res.total === 'number' && dashboards.length >= res.total)) break;
+      offset += res.values.length;
+    }
+    return dashboards;
+  }
+
+  async getIssueSecuritySchemes(): Promise<Record<string, unknown>[]> {
+    const res = await this.requestJson<{ issueSecuritySchemes?: Record<string, unknown>[] }>(
+      '/rest/api/3/issuesecurityschemes',
+      {},
+      { allowNotFound: true },
+    );
+    return Array.isArray(res?.issueSecuritySchemes) ? res.issueSecuritySchemes : [];
+  }
+
   // ---------- 2026 Enhanced JQL Pipeline ----------
 
   async approximateCount(jql: string): Promise<number> {

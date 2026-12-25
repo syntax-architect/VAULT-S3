@@ -1,6 +1,9 @@
-import { gunzipSync } from 'node:zlib';
+import { gunzip } from 'node:zlib';
+import { promisify } from 'node:util';
 import type { SnapshotManifest } from '@vaults3/shared';
 import type { StorageAdapter } from '../storage/index.js';
+
+const gunzipAsync = promisify(gunzip);
 
 export interface SnapshotSearchOptions {
   manifestKey: string;
@@ -51,6 +54,55 @@ interface RawSnapshotIssue {
 
 const MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024; // 64 MB gzip-bomb guard
 const SAFE_PROJECT_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const BROWSER_IO_CONCURRENCY = 6;
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_MAX_ENTRIES = 64;
+
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+class EphemeralTtlCache<T> {
+  private readonly store = new Map<string, CacheEntry<T>>();
+
+  public get(key: string): T | undefined {
+    const entry = this.store.get(key);
+    if (!entry) return undefined;
+    if (entry.expiresAt <= Date.now()) {
+      this.store.delete(key);
+      return undefined;
+    }
+    this.store.delete(key);
+    this.store.set(key, entry);
+    return entry.value;
+  }
+
+  public set(key: string, value: T): void {
+    if (this.store.has(key)) {
+      this.store.delete(key);
+    } else if (this.store.size >= CACHE_MAX_ENTRIES) {
+      const oldest = this.store.keys().next().value;
+      if (oldest !== undefined) this.store.delete(oldest);
+    }
+    this.store.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+  }
+}
+
+async function runBounded<T, R>(items: T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (true) {
+      const idx = cursor++;
+      if (idx >= items.length) return;
+      results[idx] = await fn(items[idx]!);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
 
 function getSnapshotDirFromManifestKey(manifestKey: string): string {
   const idx = manifestKey.lastIndexOf('/');
@@ -74,8 +126,11 @@ function extractSummaryFields(raw: RawSnapshotIssue, fallbackProjectKey: string)
   };
 }
 
-function parseJsonlGz(buffer: Buffer): RawSnapshotIssue[] {
-  const decompressed = gunzipSync(buffer, { maxOutputLength: MAX_DECOMPRESSED_BYTES }).toString('utf8');
+async function parseJsonlGzAsync(buffer: Buffer): Promise<RawSnapshotIssue[]> {
+  const decompressedBuf = (await gunzipAsync(buffer, {
+    maxOutputLength: MAX_DECOMPRESSED_BYTES
+  })) as Buffer;
+  const decompressed = decompressedBuf.toString('utf8');
   const records: RawSnapshotIssue[] = [];
   for (const line of decompressed.split('\n')) {
     const trimmed = line.trim();
@@ -90,14 +145,25 @@ function parseJsonlGz(buffer: Buffer): RawSnapshotIssue[] {
 }
 
 /**
- * In-memory Snapshot Browser.
- * Streams manifest.json, metadata/projects.json, and projects/<KEY>/issues.jsonl.gz
- * directly from customer BYO storage. Zero issue payloads are persisted to DB or disk.
+ * In-memory Snapshot Browser with ephemeral TTL caching & parallel project reads.
+ * Zero issue payloads are ever persisted to DB or disk.
  */
 export class SnapshotBrowserService {
+  private readonly manifestCache = new EphemeralTtlCache<SnapshotManifest>();
+  private readonly projectHitsCache = new EphemeralTtlCache<SnapshotSearchIssueHit[]>();
+
+  private cacheKey(storage: StorageAdapter, key: string): string {
+    return `${storage.provider}:${storage.bucketName}:${key}`;
+  }
+
   public async getManifest(storage: StorageAdapter, manifestKey: string): Promise<SnapshotManifest> {
+    const ck = this.cacheKey(storage, manifestKey);
+    const cached = this.manifestCache.get(ck);
+    if (cached) return cached;
     const raw = await storage.getObject(manifestKey);
-    return JSON.parse(raw.toString('utf8')) as SnapshotManifest;
+    const parsed = JSON.parse(raw.toString('utf8')) as SnapshotManifest;
+    this.manifestCache.set(ck, parsed);
+    return parsed;
   }
 
   public async listProjects(
@@ -139,29 +205,37 @@ export class SnapshotBrowserService {
       .map((p) => p.projectKey)
       .filter((key) => !filterProject || key.toUpperCase() === filterProject);
 
+    const validProjectKeys = projectKeys.filter((projKey) => SAFE_PROJECT_KEY_RE.test(projKey));
+    const perProjectHits = await runBounded(validProjectKeys, BROWSER_IO_CONCURRENCY, async (projKey) => {
+      const issuesKey = `${snapshotDir}projects/${projKey}/issues.jsonl.gz`;
+      const ck = this.cacheKey(storage, issuesKey);
+      const cached = this.projectHitsCache.get(ck);
+      if (cached) return cached;
+
+      const head = await storage.headObject(issuesKey);
+      if (!head.exists) return [];
+      const gzBuffer = await storage.getObject(issuesKey);
+      const rawIssues = await parseJsonlGzAsync(gzBuffer);
+      const hits = rawIssues.map((raw) => extractSummaryFields(raw, projKey));
+      this.projectHitsCache.set(ck, hits);
+      return hits;
+    });
+
     let totalScanned = 0;
     let totalMatched = 0;
     const results: SnapshotSearchIssueHit[] = [];
 
-    for (const projKey of projectKeys) {
-      if (!SAFE_PROJECT_KEY_RE.test(projKey)) continue;
-      const issuesKey = `${snapshotDir}projects/${projKey}/issues.jsonl.gz`;
-      const head = await storage.headObject(issuesKey);
-      if (!head.exists) continue;
-
-      const gzBuffer = await storage.getObject(issuesKey);
-      const issues = parseJsonlGz(gzBuffer);
-
-      for (const rawIssue of issues) {
+    for (const hits of perProjectHits) {
+      for (const hit of hits) {
         totalScanned += 1;
-        const hit = extractSummaryFields(rawIssue, projKey);
 
         if (queryLower.length > 0) {
           const matchesQuery =
             hit.key.toLowerCase().includes(queryLower) ||
             hit.summary.toLowerCase().includes(queryLower) ||
             hit.projectKey.toLowerCase().includes(queryLower) ||
-            hit.status.toLowerCase().includes(queryLower);
+            hit.status.toLowerCase().includes(queryLower) ||
+            (hit.assigneeDisplayName?.toLowerCase().includes(queryLower) ?? false);
           if (!matchesQuery) continue;
         }
 

@@ -162,6 +162,7 @@ data "aws_iam_policy_document" "vaults3_scoped_bucket_access" {
       "s3:ListBucket",
       "s3:GetBucketVersioning",
       "s3:GetEncryptionConfiguration",
+      "s3:GetBucketObjectLockConfiguration",
     ]
     resources = [aws_s3_bucket.jira_backup.arn]
   }

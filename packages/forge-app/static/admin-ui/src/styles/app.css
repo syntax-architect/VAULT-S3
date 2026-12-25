@@ -252,8 +252,11 @@ pre,
   z-index: 30;
   height: var(--topbar-height);
   padding: 0 28px;
-  background: color-mix(in srgb, var(--bg-canvas) 86%, transparent);
-  backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--bg-canvas) 94%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transform: translateZ(0);
+  backface-visibility: hidden;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -415,8 +418,11 @@ pre,
     gap: 10px;
     padding: env(safe-area-inset-top) 14px 0;
     height: calc(var(--mobile-header-height) + env(safe-area-inset-top));
-    background: color-mix(in srgb, var(--bg-canvas) 88%, transparent);
-    backdrop-filter: blur(12px);
+    background: color-mix(in srgb, var(--bg-canvas) 95%, transparent);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    transform: translateZ(0);
+    backface-visibility: hidden;
     border-bottom: 1px solid var(--border-subtle);
   }
 
@@ -458,8 +464,11 @@ pre,
     z-index: 45;
     padding-bottom: env(safe-area-inset-bottom);
     height: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom));
-    background: color-mix(in srgb, var(--bg-sidebar) 94%, transparent);
-    backdrop-filter: blur(14px);
+    background: color-mix(in srgb, var(--bg-sidebar) 96%, transparent);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    transform: translateZ(0);
+    backface-visibility: hidden;
     border-top: 1px solid var(--border-subtle);
   }
 

@@ -11,9 +11,11 @@
 
 import type {
   AlertChannelDto,
+  AuditLogDto,
   AuthMeDto,
   BackupRunDto,
   BackupScheduleDto,
+  CompliancePostureDto,
   ConnectStoragePayload,
   CreateAlertChannelPayload,
   DryRunDiffReport,
@@ -26,6 +28,8 @@ import type {
   RestoreExecutionResult,
   RestoreHistoryDto,
   RestoreRequestPayload,
+  SnapshotCompareReportDto,
+  SnapshotIntegrityResultDto,
   SnapshotIssueItem,
   SnapshotManifestDto,
   StorageConnectionDto,
@@ -1564,6 +1568,268 @@ export const api = {
     if (typeof w.Clerk?.signOut === 'function') {
       await w.Clerk.signOut();
     }
+  },
+
+  async verifySnapshotIntegrity(runId: string): Promise<SnapshotIntegrityResultDto> {
+    const invoke = getForgeInvoke();
+    if (invoke) {
+      return invoke<SnapshotIntegrityResultDto>('verifySnapshotIntegrity', { runId });
+    }
+    if (API_BASE) {
+      return httpJson<SnapshotIntegrityResultDto>(
+        `/api/v1/snapshots/${encodeURIComponent(runId)}/verify-integrity`,
+        { method: 'POST', body: '{}' }
+      );
+    }
+    await sleep(320);
+    return {
+      runId,
+      verified: true,
+      checkedFiles: 28,
+      mismatchedFiles: [],
+      missingFiles: [],
+      manifestHashMatches: true,
+      checkedAt: new Date().toISOString(),
+    };
+  },
+
+  async compareSnapshots(baseRunId: string, targetRunId: string): Promise<SnapshotCompareReportDto> {
+    const invoke = getForgeInvoke();
+    if (invoke) {
+      return invoke<SnapshotCompareReportDto>('compareSnapshots', { baseRunId, targetRunId });
+    }
+    if (API_BASE) {
+      const qs = new URLSearchParams({ baseRunId, targetRunId }).toString();
+      return httpJson<SnapshotCompareReportDto>(`/api/v1/snapshots/compare?${qs}`);
+    }
+    await sleep(350);
+    const baseRun = DEMO_RUNS.find((r) => r.id === baseRunId) ?? DEMO_RUNS[1] ?? DEMO_RUNS[0];
+    const targetRun = DEMO_RUNS.find((r) => r.id === targetRunId) ?? DEMO_RUNS[0];
+    return {
+      baseRunId: baseRun.id,
+      targetRunId: targetRun.id,
+      baseCompletedAt: baseRun.completedAt ?? baseRun.createdAt,
+      targetCompletedAt: targetRun.completedAt ?? targetRun.createdAt,
+      generatedAt: new Date().toISOString(),
+      summary: {
+        issuesAdded: 18,
+        issuesRemoved: 3,
+        issuesModified: 27,
+        configAdded: 2,
+        configRemoved: 1,
+        configModified: 3,
+        criticalDriftCount: 2,
+        warningDriftCount: 2,
+      },
+      issueChanges: [
+        {
+          issueKey: 'CORE-1842',
+          projectKey: 'CORE',
+          issueType: 'Story',
+          changeType: 'removed',
+          summary: 'Implement SSO SAML 2.0 assertion replay guard for Enterprise orgs',
+          previousStatus: 'In Progress',
+          changedFields: ['issue_deleted'],
+        },
+        {
+          issueKey: 'SEC-204',
+          projectKey: 'SEC',
+          issueType: 'Bug',
+          changeType: 'removed',
+          summary: 'Rotate staging KMS envelope key before 90-day expiry window',
+          previousStatus: 'To Do',
+          changedFields: ['issue_deleted'],
+        },
+        {
+          issueKey: 'PAY-412',
+          projectKey: 'PAY',
+          issueType: 'Task',
+          changeType: 'modified',
+          summary: 'Reconcile Marketplace annual proration invoices for EU VAT',
+          previousStatus: 'In Review',
+          currentStatus: 'Done',
+          changedFields: ['status', 'description'],
+        },
+        {
+          issueKey: 'OPS-918',
+          projectKey: 'OPS',
+          issueType: 'Story',
+          changeType: 'modified',
+          summary: 'Automate Fly.io read-replica failover drill runbook',
+          previousStatus: 'In Progress',
+          currentStatus: 'In Progress',
+          changedFields: ['priority', 'labels'],
+        },
+        {
+          issueKey: 'CORE-1899',
+          projectKey: 'CORE',
+          issueType: 'Task',
+          changeType: 'added',
+          summary: 'Verify S3 Object Lock COMPLIANCE policy on prod bucket',
+          currentStatus: 'To Do',
+          changedFields: ['issue_created'],
+        },
+      ],
+      configDrift: [
+        {
+          category: 'permissionScheme',
+          id: '10000',
+          name: 'Default Software Scheme',
+          changeType: 'modified',
+          severity: 'critical',
+          summary: 'permissionScheme "Default Software Scheme" changed (permissions).',
+          changedKeys: ['permissions'],
+        },
+        {
+          category: 'field',
+          id: 'customfield_10042',
+          name: 'Customer SLA Tier',
+          changeType: 'removed',
+          severity: 'critical',
+          summary: 'field "Customer SLA Tier" existed in base snapshot and was removed.',
+        },
+        {
+          category: 'workflow',
+          id: 'wf_eng_default',
+          name: 'Engineering Delivery Workflow',
+          changeType: 'modified',
+          severity: 'warning',
+          summary: 'workflow "Engineering Delivery Workflow" changed (transitions, statuses).',
+          changedKeys: ['transitions', 'statuses'],
+        },
+        {
+          category: 'screen',
+          id: 'scr_102',
+          name: 'CORE Edit Screen',
+          changeType: 'modified',
+          severity: 'warning',
+          summary: 'screen "CORE Edit Screen" changed (tabs).',
+          changedKeys: ['tabs'],
+        },
+        {
+          category: 'filter',
+          id: 'flt_221',
+          name: 'SOC 2 Audit Issues',
+          changeType: 'added',
+          severity: 'info',
+          summary: 'filter "SOC 2 Audit Issues" was added after the base snapshot.',
+        },
+        {
+          category: 'dashboard',
+          id: 'dash_14',
+          name: 'Executive Reliability Board',
+          changeType: 'added',
+          severity: 'info',
+          summary: 'dashboard "Executive Reliability Board" was added after the base snapshot.',
+        },
+      ],
+      truncated: false,
+    };
+  },
+
+  async exportOfflineBundle(runId: string): Promise<void> {
+    const invoke = getForgeInvoke();
+    if (invoke) {
+      const data = await invoke<Record<string, unknown>>('exportOfflineBundle', { runId });
+      triggerBlobDownload(
+        new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
+        `vaults3-recovery-bundle-${runId.slice(0, 12)}.json`
+      );
+      return;
+    }
+    if (API_BASE) {
+      const res = await fetchWithTimeout(`${API_BASE}/api/v1/snapshots/${encodeURIComponent(runId)}/export-bundle`);
+      if (!res.ok) throw new Error(`Offline bundle export failed (${res.status})`);
+      const blob = await res.blob();
+      triggerBlobDownload(blob, `vaults3-recovery-bundle-${runId.slice(0, 12)}.json`);
+      return;
+    }
+    const run = DEMO_RUNS.find((r) => r.id === runId) ?? DEMO_RUNS[0];
+    const bundle = {
+      format: 'vaults3-offline-recovery-bundle',
+      schemaVersion: '1.1',
+      exportedAt: new Date().toISOString(),
+      runId: run.id,
+      cloudId: '8a42d10e-7b9c-4f21-a3d5-c9b2e1f0471a',
+      siteUrl: 'https://acme-engineering.atlassian.net',
+      manifestSha256: run.manifestSha256,
+      bundleSha256: 'a3b8c9d0e1f234567890abcdef1234567890abcdef1234567890abcdef123456',
+      recoveryInstructions: [
+        '1. Verify manifest integrity: sha256sum manifest.json',
+        '2. Inspect issues offline: gunzip -c issues.jsonl.gz | jq .',
+        '3. Map attachments via attachments_index.json -> blobs/sha256/<prefix>/<sha256>.',
+      ],
+    };
+    triggerBlobDownload(
+      new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }),
+      `vaults3-recovery-bundle-${run.id.slice(0, 12)}.json`
+    );
+  },
+
+  async getCompliancePosture(): Promise<CompliancePostureDto> {
+    const invoke = getForgeInvoke();
+    if (invoke) {
+      return invoke<CompliancePostureDto>('getCompliancePosture');
+    }
+    if (API_BASE) {
+      return httpJson<CompliancePostureDto>('/api/v1/compliance/posture');
+    }
+    await sleep(160);
+    return {
+      generatedAt: new Date().toISOString(),
+      overallScorePct: 95,
+      grade: 'A+',
+      rpoRto: {
+        targetRpoHours: 24,
+        measuredRpoHours: 4.2,
+        rpoCompliant: true,
+        targetRtoMinutes: 60,
+        avgBackupDurationMinutes: 4.1,
+        maxBackupDurationMinutes: 7.8,
+        rtoBaselineHealthy: true,
+        lastRestoreDrillAt: demoRestores[0]?.completedAt ?? null,
+        daysSinceLastRestoreDrill: 12,
+        restoreDrillHealthy: true,
+      },
+      health30dPct: 93.3,
+      health90dPct: 97.8,
+      dedupSavingsPct: 84.6,
+      totalProtectedIssues: DEMO_RUNS[0].issuesCount,
+      configCoverageCategories: 12,
+      configCoverageTotal: 12,
+      auditEventsCount: 42,
+      controls: [
+        { id: 'zero_custody', framework: 'GDPR', control: 'Zero Customer Data Custody (BYOS)', detail: 'Jira payloads stream directly to customer-owned S3/R2/Azure; zero payloads in vendor DB.', status: 'pass' },
+        { id: 'sse_encryption', framework: 'SOC 2', control: 'Encryption at Rest (AES-256 / KMS)', detail: 'Verified via cloud bucket encryption API probe.', status: 'pass' },
+        { id: 'versioning', framework: 'Ransomware', control: 'Immutable Object Versioning', detail: 'Enabled on acme-jira-backups-prod to defeat overwrites.', status: 'pass' },
+        { id: 'no_delete_iam', framework: 'Ransomware', control: 'Least-Privilege No-Delete IAM Policy', detail: 's3:DeleteObject intentionally omitted from IAM role.', status: 'pass' },
+        { id: 'schedule_active', framework: 'ISO 27001', control: 'Automated Backup Policy Active', detail: 'Daily 02:00 UTC schedule active.', status: 'pass' },
+        { id: 'rpo_sla', framework: 'SOC 2', control: 'RPO SLA Compliance (≤ 24h)', detail: 'Latest snapshot age is 4.2h.', status: 'pass' },
+        { id: 'anomaly_guard', framework: 'Ransomware', control: 'Mass-Deletion Anomaly Guard', detail: 'Threshold set at 5.0% drop detection.', status: 'pass' },
+        { id: 'sla_90d', framework: 'ISO 27001', control: '90-Day Backup Reliability (≥ 95%)', detail: 'Measured 90-day success rate: 97.8%.', status: 'pass' },
+        { id: 'restore_drill', framework: 'SOC 2', control: 'Quarterly Restore Drill Freshness (≤ 90d)', detail: 'Last verified execute restore was 12 day(s) ago.', status: 'pass' },
+        { id: 'sha256_integrity', framework: 'ISO 27001', control: 'Cryptographic SHA-256 Manifest Signing', detail: 'All manifests & artifacts content-hashed with constant-time verification.', status: 'pass' },
+      ],
+    };
+  },
+
+  async listAuditLogs(): Promise<AuditLogDto[]> {
+    const invoke = getForgeInvoke();
+    if (invoke) {
+      const res = await invoke<{ logs?: AuditLogDto[] }>('listAuditLogs');
+      return res?.logs ?? [];
+    }
+    if (API_BASE) {
+      const res = await httpJson<{ logs: AuditLogDto[] }>('/api/v1/audit-logs?limit=100');
+      return res.logs ?? [];
+    }
+    return [
+      { id: 'aud_1', actorAccountId: 'system-scheduler', action: 'backup.completed', resourceType: 'backup', resourceId: 'run_20261225_0200', details: { issuesCount: 11842, anomalyTriggered: true }, createdAt: makeDaysAgoIso(0, 2, 4) },
+      { id: 'aud_2', actorAccountId: 'acc_hannah', action: 'snapshot.integrity_verified', resourceType: 'backup', resourceId: 'run_20261225_0200', details: { verified: true, checkedFiles: 28 }, createdAt: makeDaysAgoIso(0, 3, 12) },
+      { id: 'aud_3', actorAccountId: 'acc_sofia', action: 'storage.verified', resourceType: 'storage', resourceId: 'conn_aws_01', details: { encryptionVerified: true, versioningVerified: true, noDeleteConfirmed: true }, createdAt: makeDaysAgoIso(0, 1, 55) },
+      { id: 'aud_4', actorAccountId: 'acc_daniel', action: 'compliance.soc2_pdf_exported', resourceType: 'compliance', resourceId: 'VS3-8F4C2A19', details: {}, createdAt: makeDaysAgoIso(1, 14, 10) },
+      { id: 'aud_5', actorAccountId: 'acc_hannah', action: 'restore.executed', resourceType: 'restore', resourceId: 'rst_hist_01', details: { itemsRestored: 1, scopeType: 'single_issue' }, createdAt: makeDaysAgoIso(12, 15, 23) },
+    ];
   },
 };
 

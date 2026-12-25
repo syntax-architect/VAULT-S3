@@ -1,5 +1,8 @@
-import { gzipSync } from 'node:zlib';
+import { gzip } from 'node:zlib';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
+
+const gzipAsync = promisify(gzip);
 import type { Readable } from 'node:stream';
 import { sha256Hex } from '@vaults3/shared';
 import {
@@ -32,7 +35,7 @@ import type {
 } from './types.js';
 
 const FIVE_MINUTES_MS = 5 * 60 * 1000;
-const SCHEMA_VERSION = '1.0';
+const SCHEMA_VERSION = '1.1';
 const COMMENT_INLINE_LIMIT = 20;
 const CHANGELOG_INLINE_LIMIT = 20;
 const WORKLOG_INLINE_LIMIT = 20;
@@ -81,12 +84,12 @@ export function buildProjectJql(projectKey: string, lastSuccessAt?: string | nul
   return `project = "${safeKey}" ORDER BY id ASC`;
 }
 
-function toJsonlGzip(records: unknown[]): Buffer {
+async function toJsonlGzip(records: unknown[]): Promise<Buffer> {
   if (records.length === 0) {
-    return gzipSync(Buffer.alloc(0));
+    return gzipAsync(Buffer.alloc(0));
   }
   const lines = records.map((rec) => JSON.stringify(rec)).join('\n') + '\n';
-  return gzipSync(Buffer.from(lines, 'utf8'));
+  return gzipAsync(Buffer.from(lines, 'utf8'));
 }
 
 const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024; // 100 MB safety cap per buffered attachment
@@ -193,10 +196,15 @@ export async function runBackup(opts: BackupEngineOptions): Promise<BackupEngine
     ]);
 
   const sprints: JiraSprint[] = [];
-  for (const board of boards as JiraBoard[]) {
-    const boardSprints = await client.getSprints(board.id);
-    sprints.push(...boardSprints);
-  }
+  await runWithConcurrency(
+    boards as JiraBoard[],
+    4,
+    async (board) => {
+      const boardSprints = await client.getSprints(board.id);
+      sprints.push(...boardSprints);
+    },
+    signal,
+  );
 
   const targetProjects: JiraProject[] =
     projectKeys && projectKeys.length > 0
@@ -205,35 +213,80 @@ export async function runBackup(opts: BackupEngineOptions): Promise<BackupEngine
 
   const boardsSprints: SnapshotBoardsSprints = { boards, sprints };
 
+  // Optional deep configuration backup (graceful: never fails or degrades core backup if permission restricted)
+  const skippedConfigCategories: string[] = [];
+  const fetchConfigSafe = async (
+    code: string,
+    fn?: () => Promise<Record<string, unknown>[]>,
+  ): Promise<Record<string, unknown>[]> => {
+    if (typeof fn !== 'function') return [];
+    try {
+      const items = await fn();
+      return Array.isArray(items) ? items : [];
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') throw err;
+      const statusCode = err instanceof JiraApiError ? err.status : undefined;
+      skippedConfigCategories.push(code);
+      logger?.warn?.('Optional configuration snapshot skipped', {
+        code,
+        ...(statusCode !== undefined ? { statusCode } : {}),
+      });
+      return [];
+    }
+  };
+
+  const [
+    workflows,
+    screens,
+    screenSchemes,
+    permissionSchemes,
+    notificationSchemes,
+    filters,
+    dashboards,
+    issueSecuritySchemes,
+  ] = await Promise.all([
+    fetchConfigSafe('config_workflows', typeof client.getWorkflows === 'function' ? () => client.getWorkflows() : undefined),
+    fetchConfigSafe('config_screens', typeof client.getScreens === 'function' ? () => client.getScreens() : undefined),
+    fetchConfigSafe('config_screen_schemes', typeof client.getScreenSchemes === 'function' ? () => client.getScreenSchemes() : undefined),
+    fetchConfigSafe('config_permission_schemes', typeof client.getPermissionSchemes === 'function' ? () => client.getPermissionSchemes() : undefined),
+    fetchConfigSafe('config_notification_schemes', typeof client.getNotificationSchemes === 'function' ? () => client.getNotificationSchemes() : undefined),
+    fetchConfigSafe('config_filters', typeof client.getFilters === 'function' ? () => client.getFilters() : undefined),
+    fetchConfigSafe('config_dashboards', typeof client.getDashboards === 'function' ? () => client.getDashboards() : undefined),
+    fetchConfigSafe('config_issue_security_schemes', typeof client.getIssueSecuritySchemes === 'function' ? () => client.getIssueSecuritySchemes() : undefined),
+  ]);
+
   const projectsMetaKey = metadataKey(snapDir, 'projects.json');
   const fieldsMetaKey = metadataKey(snapDir, 'fields.json');
   const issueTypesMetaKey = metadataKey(snapDir, 'issuetypes.json');
   const boardsSprintsMetaKey = metadataKey(snapDir, 'boards_sprints.json');
+  const workflowsMetaKey = metadataKey(snapDir, 'workflows.json');
+  const screensMetaKey = metadataKey(snapDir, 'screens.json');
+  const screenSchemesMetaKey = metadataKey(snapDir, 'screen_schemes.json');
+  const permissionSchemesMetaKey = metadataKey(snapDir, 'permission_schemes.json');
+  const notificationSchemesMetaKey = metadataKey(snapDir, 'notification_schemes.json');
+  const filtersMetaKey = metadataKey(snapDir, 'filters.json');
+  const dashboardsMetaKey = metadataKey(snapDir, 'dashboards.json');
+  const issueSecuritySchemesMetaKey = metadataKey(snapDir, 'issue_security_schemes.json');
 
-  await writeArtifact(
-    projectsMetaKey,
-    JSON.stringify({ projects: targetProjects, priorities, statuses, resolutions, issueLinkTypes }, null, 2),
-    'application/json',
-    metadataChecksums,
-  );
-  await writeArtifact(
-    fieldsMetaKey,
-    JSON.stringify(fields, null, 2),
-    'application/json',
-    metadataChecksums,
-  );
-  await writeArtifact(
-    issueTypesMetaKey,
-    JSON.stringify(issueTypes, null, 2),
-    'application/json',
-    metadataChecksums,
-  );
-  await writeArtifact(
-    boardsSprintsMetaKey,
-    JSON.stringify(boardsSprints, null, 2),
-    'application/json',
-    metadataChecksums,
-  );
+  await Promise.all([
+    writeArtifact(
+      projectsMetaKey,
+      JSON.stringify({ projects: targetProjects, priorities, statuses, resolutions, issueLinkTypes }, null, 2),
+      'application/json',
+      metadataChecksums,
+    ),
+    writeArtifact(fieldsMetaKey, JSON.stringify(fields, null, 2), 'application/json', metadataChecksums),
+    writeArtifact(issueTypesMetaKey, JSON.stringify(issueTypes, null, 2), 'application/json', metadataChecksums),
+    writeArtifact(boardsSprintsMetaKey, JSON.stringify(boardsSprints, null, 2), 'application/json', metadataChecksums),
+    writeArtifact(workflowsMetaKey, JSON.stringify(workflows, null, 2), 'application/json', metadataChecksums),
+    writeArtifact(screensMetaKey, JSON.stringify(screens, null, 2), 'application/json', metadataChecksums),
+    writeArtifact(screenSchemesMetaKey, JSON.stringify(screenSchemes, null, 2), 'application/json', metadataChecksums),
+    writeArtifact(permissionSchemesMetaKey, JSON.stringify(permissionSchemes, null, 2), 'application/json', metadataChecksums),
+    writeArtifact(notificationSchemesMetaKey, JSON.stringify(notificationSchemes, null, 2), 'application/json', metadataChecksums),
+    writeArtifact(filtersMetaKey, JSON.stringify(filters, null, 2), 'application/json', metadataChecksums),
+    writeArtifact(dashboardsMetaKey, JSON.stringify(dashboards, null, 2), 'application/json', metadataChecksums),
+    writeArtifact(issueSecuritySchemesMetaKey, JSON.stringify(issueSecuritySchemes, null, 2), 'application/json', metadataChecksums),
+  ]);
 
   // Resume state initialization (true checkpoint skipping + count carry-forward)
   const completedProjects = new Set<string>(activeCheckpoint?.completedProjectKeys ?? []);
@@ -554,16 +607,25 @@ export async function runBackup(opts: BackupEngineOptions): Promise<BackupEngine
     const attachmentsIdxKey = projectFileKey(snapDir, project.key, 'attachments_index.json');
     const projectChecksums: Record<string, string> = {};
 
-    await writeArtifact(issuesKey, toJsonlGzip(issues), 'application/gzip', projectChecksums);
-    await writeArtifact(commentsKey, toJsonlGzip(commentRecords), 'application/gzip', projectChecksums);
-    await writeArtifact(worklogsKey, toJsonlGzip(worklogRecords), 'application/gzip', projectChecksums);
-    await writeArtifact(changelogsKey, toJsonlGzip(changelogRecords), 'application/gzip', projectChecksums);
-    await writeArtifact(
-      attachmentsIdxKey,
-      JSON.stringify(attachmentsIndex, null, 2),
-      'application/json',
-      projectChecksums,
-    );
+    const [issuesGz, commentsGz, worklogsGz, changelogsGz] = await Promise.all([
+      toJsonlGzip(issues),
+      toJsonlGzip(commentRecords),
+      toJsonlGzip(worklogRecords),
+      toJsonlGzip(changelogRecords),
+    ]);
+
+    await Promise.all([
+      writeArtifact(issuesKey, issuesGz, 'application/gzip', projectChecksums),
+      writeArtifact(commentsKey, commentsGz, 'application/gzip', projectChecksums),
+      writeArtifact(worklogsKey, worklogsGz, 'application/gzip', projectChecksums),
+      writeArtifact(changelogsKey, changelogsGz, 'application/gzip', projectChecksums),
+      writeArtifact(
+        attachmentsIdxKey,
+        JSON.stringify(attachmentsIndex, null, 2),
+        'application/json',
+        projectChecksums,
+      ),
+    ]);
 
     totalIssuesCount += issues.length;
     perProjectCounts[project.key] = {
@@ -636,8 +698,30 @@ export async function runBackup(opts: BackupEngineOptions): Promise<BackupEngine
       fields: fieldsMetaKey,
       issuetypes: issueTypesMetaKey,
       boardsSprints: boardsSprintsMetaKey,
+      workflows: workflowsMetaKey,
+      screens: screensMetaKey,
+      screenSchemes: screenSchemesMetaKey,
+      permissionSchemes: permissionSchemesMetaKey,
+      notificationSchemes: notificationSchemesMetaKey,
+      filters: filtersMetaKey,
+      dashboards: dashboardsMetaKey,
+      issueSecuritySchemes: issueSecuritySchemesMetaKey,
     },
     metadataChecksums,
+    configCounts: {
+      workflows: workflows.length,
+      screens: screens.length,
+      screenSchemes: screenSchemes.length,
+      permissionSchemes: permissionSchemes.length,
+      notificationSchemes: notificationSchemes.length,
+      filters: filters.length,
+      dashboards: dashboards.length,
+      issueSecuritySchemes: issueSecuritySchemes.length,
+      fields: fields.length,
+      issueTypes: issueTypes.length,
+      boards: boards.length,
+      sprints: sprints.length,
+    },
     projects: projectManifestEntries,
   };
 

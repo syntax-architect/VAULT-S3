@@ -231,15 +231,15 @@ export const InteractiveDiffTeaser: React.FC<InteractiveDiffTeaserProps> = ({ on
 
               <div className="vs3-diff-stat">
                 <span className="vs3-diff-stat-label">Estimated API writes</span>
-                <div style={{ display: 'flex', alignItems: 'center', height: 24, overflow: 'hidden' }}>
-                  <AnimatePresence mode="popLayout" initial={false}>
+                <div className="vs3-diff-counter-slot">
+                  <AnimatePresence mode="wait" initial={false}>
                     <motion.span
                       key={estimatedWrites}
                       className="vs3-diff-stat-num vs3-diff-stat-num--accent"
-                      initial={{ y: 14, opacity: 0 }}
-                      animate={{ y: 0, opacity: 1 }}
-                      exit={{ y: -14, opacity: 0 }}
-                      transition={{ duration: 0.2, ease: VAULT_EASE }}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.14, ease: VAULT_EASE }}
                     >
                       {estimatedWrites}
                     </motion.span>

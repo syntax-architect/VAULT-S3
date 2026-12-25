@@ -282,8 +282,9 @@ describe('AwsS3Adapter', () => {
     });
 
     const result = await adapter.verifyConnection();
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       encryptionVerified: true,
+      encryptionAlgorithm: 'AES256',
       versioningVerified: true,
       writeVerified: true,
       noDeleteConfirmed: true,

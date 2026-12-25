@@ -1,7 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import { Check, ChevronDown, Minus } from 'lucide-react';
 import { VAULT_EASE } from './shared';
+
+interface PricingComparisonProps {
+  onLayoutChange?: () => void;
+}
 
 /**
  * Tiered monthly VaultS3 pricing per project.md:
@@ -115,7 +119,7 @@ const FAQ_ITEMS = [
   },
 ];
 
-export const PricingComparison: React.FC = () => {
+export const PricingComparison: React.FC<PricingComparisonProps> = ({ onLayoutChange }) => {
   const [users, setUsers] = useState(100);
   const [billing, setBilling] = useState<'monthly' | 'annual'>('annual');
   const [openFaq, setOpenFaq] = useState<number>(0);
@@ -423,26 +427,20 @@ export const PricingComparison: React.FC = () => {
                   <button
                     type="button"
                     className="vs3-faq-trigger"
-                    onClick={() => setOpenFaq(isOpen ? -1 : idx)}
+                    onClick={() => {
+                      setOpenFaq(isOpen ? -1 : idx);
+                      onLayoutChange?.();
+                    }}
                     aria-expanded={isOpen}
                   >
                     <span>{item.q}</span>
                     <ChevronDown size={16} strokeWidth={1.5} className="vs3-faq-chevron" />
                   </button>
-                  <AnimatePresence initial={false}>
-                    {isOpen && (
-                      <motion.div
-                        key="answer"
-                        className="vs3-faq-content"
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.24, ease: VAULT_EASE }}
-                      >
-                        <p className="vs3-faq-answer">{item.a}</p>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+                  <div className={`vs3-faq-grid-reveal ${isOpen ? 'is-open' : ''}`}>
+                    <div className="vs3-faq-content">
+                      <p className="vs3-faq-answer">{item.a}</p>
+                    </div>
+                  </div>
                 </div>
               );
             })}

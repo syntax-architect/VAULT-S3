@@ -62,10 +62,11 @@ describe('Supabase SQL Migrations & RLS Security Audit', () => {
     expect(rlsSql).toContain('REVOKE ALL ON TABLE public.%I FROM authenticated');
     expect(rlsSql).toContain('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.audit_logs FROM service_role');
 
+    const executableSql = combinedSql.replace(/--.*$/gm, '');
     // Never grant privileges to client/public roles
-    expect(combinedSql).not.toMatch(/GRANT\s+[^;]*\bTO\s+(anon|authenticated|public)\b/i);
+    expect(executableSql).not.toMatch(/GRANT\s+[^;]*\bTO\s+(anon|authenticated|public)\b/i);
     // Never create wide-open USING (true) policies
-    expect(combinedSql).not.toMatch(/USING\s*\(\s*true\s*\)/i);
+    expect(executableSql).not.toMatch(/USING\s*\(\s*true\s*\)/i);
     // Default privileges locked down
     expect(rlsSql).toContain('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC');
   });

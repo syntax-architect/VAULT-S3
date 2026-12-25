@@ -111,6 +111,10 @@ export interface StorageVerificationResult {
   versioningVerified: boolean;
   writeVerified: boolean;
   noDeleteConfirmed: boolean;
+  objectLockVerified?: boolean;
+  objectLockMode?: 'GOVERNANCE' | 'COMPLIANCE' | null;
+  objectLockRetentionDays?: number | null;
+  encryptionAlgorithm?: string | null;
   error?: string;
   checkedAt?: string;
 }
@@ -333,9 +337,140 @@ export interface SnapshotManifest {
     fields: string;
     issuetypes: string;
     boardsSprints: string;
+    workflows?: string;
+    screens?: string;
+    screenSchemes?: string;
+    permissionSchemes?: string;
+    notificationSchemes?: string;
+    filters?: string;
+    dashboards?: string;
+    issueSecuritySchemes?: string;
   };
   metadataChecksums: Record<string, string>;
   projects: SnapshotProjectEntry[];
+  configCounts?: {
+    workflows: number;
+    screens: number;
+    screenSchemes: number;
+    permissionSchemes: number;
+    notificationSchemes: number;
+    filters: number;
+    dashboards: number;
+    issueSecuritySchemes: number;
+    fields: number;
+    issueTypes: number;
+    boards: number;
+    sprints: number;
+  };
+}
+
+export type DriftSeverity = 'critical' | 'warning' | 'info';
+export type DriftChangeType = 'added' | 'removed' | 'modified';
+
+export interface ConfigDriftItem {
+  category:
+    | 'project'
+    | 'field'
+    | 'issueType'
+    | 'workflow'
+    | 'screen'
+    | 'screenScheme'
+    | 'permissionScheme'
+    | 'notificationScheme'
+    | 'filter'
+    | 'dashboard'
+    | 'issueSecurityScheme'
+    | 'board'
+    | 'sprint';
+  id: string;
+  name: string;
+  changeType: DriftChangeType;
+  severity: DriftSeverity;
+  summary: string;
+  changedKeys?: string[];
+}
+
+export interface SnapshotIssueChange {
+  issueKey: string;
+  projectKey: string;
+  issueType: string;
+  changeType: DriftChangeType;
+  summary: string;
+  previousSummary?: string;
+  changedFields: string[];
+  previousStatus?: string;
+  currentStatus?: string;
+}
+
+export interface SnapshotCompareReport {
+  baseRunId: string;
+  targetRunId: string;
+  baseCompletedAt: string;
+  targetCompletedAt: string;
+  generatedAt: string;
+  summary: {
+    issuesAdded: number;
+    issuesRemoved: number;
+    issuesModified: number;
+    configAdded: number;
+    configRemoved: number;
+    configModified: number;
+    criticalDriftCount: number;
+    warningDriftCount: number;
+  };
+  issueChanges: SnapshotIssueChange[];
+  configDrift: ConfigDriftItem[];
+  truncated: boolean;
+}
+
+export interface RpoRtoMetrics {
+  targetRpoHours: number;
+  measuredRpoHours: number | null;
+  rpoCompliant: boolean;
+  targetRtoMinutes: number;
+  avgBackupDurationMinutes: number | null;
+  maxBackupDurationMinutes: number | null;
+  rtoBaselineHealthy: boolean;
+  lastRestoreDrillAt: string | null;
+  daysSinceLastRestoreDrill: number | null;
+  restoreDrillHealthy: boolean;
+}
+
+export interface ComplianceControlItem {
+  id: string;
+  framework: 'SOC 2' | 'ISO 27001' | 'GDPR' | 'Ransomware';
+  control: string;
+  detail: string;
+  status: 'pass' | 'warning' | 'fail';
+}
+
+export interface CompliancePostureReport {
+  generatedAt: string;
+  overallScorePct: number;
+  grade: 'A+' | 'A' | 'B' | 'C' | 'D';
+  rpoRto: RpoRtoMetrics;
+  health30dPct: number;
+  health90dPct: number;
+  dedupSavingsPct: number;
+  totalProtectedIssues: number;
+  configCoverageCategories: number;
+  configCoverageTotal: number;
+  controls: ComplianceControlItem[];
+  auditEventsCount: number;
+}
+
+export interface OfflineRecoveryBundle {
+  format: 'vaults3-offline-recovery-bundle';
+  schemaVersion: '1.1';
+  exportedAt: string;
+  runId: string;
+  cloudId: string;
+  siteUrl: string;
+  manifestSha256: string | null;
+  bundleSha256: string;
+  manifest: SnapshotManifest;
+  configurations: Record<string, unknown>;
+  recoveryInstructions: string[];
 }
 
 export interface AuditLogEntry {

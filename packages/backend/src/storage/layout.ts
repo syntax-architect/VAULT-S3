@@ -4,7 +4,15 @@ export type MetadataFileName =
   | 'projects.json'
   | 'fields.json'
   | 'issuetypes.json'
-  | 'boards_sprints.json';
+  | 'boards_sprints.json'
+  | 'workflows.json'
+  | 'screens.json'
+  | 'screen_schemes.json'
+  | 'permission_schemes.json'
+  | 'notification_schemes.json'
+  | 'filters.json'
+  | 'dashboards.json'
+  | 'issue_security_schemes.json';
 
 export type ProjectArtifactName =
   | 'issues.jsonl.gz'
@@ -166,6 +174,14 @@ export function generateRecoveryReadme(info: RecoveryReadmeInfo): string {
     '        fields.json                      Standard & custom field schemas',
     '        issuetypes.json                  Issue type definitions',
     '        boards_sprints.json              Agile boards & sprints',
+    '        workflows.json                   Workflow definitions & transitions',
+    '        screens.json                     Screen definitions',
+    '        screen_schemes.json              Screen schemes',
+    '        permission_schemes.json          Permission schemes & grants',
+    '        notification_schemes.json        Notification schemes',
+    '        filters.json                     Saved JQL filters & shares',
+    '        dashboards.json                  Dashboards & share metadata',
+    '        issue_security_schemes.json      Issue security schemes',
     '      projects/',
     '        <PROJECT_KEY>/',
     '          issues.jsonl.gz                1 Jira issue JSON object per line (gzip)',

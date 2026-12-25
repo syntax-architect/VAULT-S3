@@ -52,6 +52,9 @@ import { createStorageAdapter, normalizePrefix, type StorageAdapter } from '../s
 import type { JiraV3Client } from '../jira/index.js';
 import { SnapshotBrowserService } from '../services/snapshot-browser.js';
 import { SnapshotIntegrityVerifier } from '../services/snapshot-integrity.js';
+import { SnapshotCompareService } from '../services/snapshot-compare.js';
+import { buildCompliancePosture } from '../services/compliance-posture.js';
+import { buildOfflineRecoveryBundle } from '../services/offline-bundle.js';
 import {
   isHeavyMutationRoute,
   TenantRateLimitGuard
@@ -200,6 +203,7 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
     clerkVerifier: clerkVerifier ?? null
   });
   const snapshotIntegrityVerifier = deps.snapshotIntegrityVerifier ?? new SnapshotIntegrityVerifier();
+  const snapshotCompareService = new SnapshotCompareService();
   const rateLimiter = deps.rateLimiter ?? new TenantRateLimitGuard({ enabled: false });
   const storageMode = deps.storageMode ?? (config.databaseUrl ? 'postgres' : 'memory');
 
@@ -1161,6 +1165,89 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
         });
       });
 
+      // ── Snapshot Compare & Configuration Drift Analyzer ─────────────────
+      api.get('/snapshots/compare', async (req, reply) => {
+        const { tenant } = requireTenant(req);
+        const query = req.query as { baseRunId?: string; targetRunId?: string };
+        if (
+          !query.baseRunId ||
+          !query.targetRunId ||
+          !safeIdSchema.safeParse(query.baseRunId).success ||
+          !safeIdSchema.safeParse(query.targetRunId).success
+        ) {
+          return reply.code(400).send({
+            error: 'validation_error',
+            message: 'Provide valid baseRunId and targetRunId query parameters'
+          });
+        }
+
+        const [baseRun, targetRun, conn] = await Promise.all([
+          repository.getBackupRun(tenant.id, query.baseRunId),
+          repository.getBackupRun(tenant.id, query.targetRunId),
+          repository.getStorageConnection(tenant.id)
+        ]);
+        if (!baseRun?.s3ManifestKey || !targetRun?.s3ManifestKey) {
+          return reply.code(404).send({
+            error: 'not_found',
+            message: 'One or both snapshot runs were not found for this tenant'
+          });
+        }
+        if (!conn) {
+          return reply.code(400).send({ error: 'storage_not_configured', message: 'Storage not configured' });
+        }
+
+        const adapter = getStorageForTenant(conn);
+        const report = await snapshotCompareService.compare(adapter, {
+          baseManifestKey: baseRun.s3ManifestKey,
+          targetManifestKey: targetRun.s3ManifestKey
+        });
+        return report;
+      });
+
+      // ── Portable Offline Recovery Bundle (Vendor-Independent Export) ────
+      api.get('/snapshots/:runId/export-bundle', async (req, reply) => {
+        const { tenant, auth } = requireTenant(req);
+        const { runId } = req.params as { runId: string };
+        if (!safeIdSchema.safeParse(runId).success) {
+          return reply.code(400).send({ error: 'validation_error', message: 'Invalid runId parameter' });
+        }
+        const run = await repository.getBackupRun(tenant.id, runId);
+        if (!run || !run.s3ManifestKey) {
+          return reply.code(404).send({ error: 'not_found', message: 'Snapshot manifest not found' });
+        }
+        const conn = await repository.getStorageConnection(tenant.id);
+        if (!conn) {
+          return reply.code(400).send({ error: 'storage_not_configured', message: 'Storage not configured' });
+        }
+
+        const adapter = getStorageForTenant(conn);
+        const bundle = await buildOfflineRecoveryBundle(adapter, {
+          runId: run.id,
+          cloudId: tenant.cloudId,
+          siteUrl: tenant.siteUrl,
+          manifestKey: run.s3ManifestKey,
+          manifestSha256: run.manifestSha256 ?? null
+        });
+
+        await repository.appendAuditLog(tenant.id, {
+          actorAccountId: auth.accountId,
+          action: 'snapshot.offline_bundle_exported',
+          resourceType: 'compliance',
+          resourceId: run.id,
+          details: { bundleSha256: bundle.bundleSha256 }
+        });
+
+        const filename = sanitizeDownloadFilename(
+          `vaults3-recovery-bundle-${run.id.slice(0, 12)}.json`,
+          'vaults3-recovery-bundle.json'
+        );
+        reply
+          .header('content-type', 'application/json; charset=utf-8')
+          .header('content-disposition', `attachment; filename="${filename}"`)
+          .header('cache-control', 'no-store');
+        return reply.send(JSON.stringify(bundle, null, 2));
+      });
+
       // ── Snapshot Browser (Live Stream from BYO Storage, Zero DB Custody) ─
       api.get('/snapshots/:runId/manifest', async (req, reply) => {
         const { tenant } = requireTenant(req);
@@ -1584,6 +1671,30 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
           }
         );
         return { delivery };
+      });
+
+      // ── Compliance Posture, RPO/RTO SLA & Ransomware Readiness ──────────
+      api.get('/compliance/posture', async (req) => {
+        const { tenant } = requireTenant(req);
+        const query = req.query as { targetRpoHours?: string; targetRtoMinutes?: string };
+        const targetRpoHours = clampLimit(query.targetRpoHours, 24, 720);
+        const targetRtoMinutes = clampLimit(query.targetRtoMinutes, 60, 1440);
+        const [storage, schedule, runs, restores, auditLogs] = await Promise.all([
+          repository.getStorageConnection(tenant.id),
+          repository.getSchedule(tenant.id),
+          repository.listBackupRuns(tenant.id, 200),
+          repository.listRestoreJobs(tenant.id, 50),
+          repository.listAuditLogs(tenant.id, 500)
+        ]);
+        return buildCompliancePosture({
+          storage,
+          schedule,
+          runs,
+          restores,
+          auditEventsCount: auditLogs.length,
+          targetRpoHours,
+          targetRtoMinutes
+        });
       });
 
       // ── SOC 2 / ISO 27001 Verification PDF ───────────────────────────────

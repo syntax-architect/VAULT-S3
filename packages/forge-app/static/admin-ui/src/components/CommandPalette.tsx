@@ -4,7 +4,9 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Cloud,
   Database,
+  FileCheck2,
   FileDown,
+  GitCompare,
   Globe,
   History,
   LayoutDashboard,
@@ -12,11 +14,12 @@ import {
   Play,
   Search,
   Settings,
+  ShieldCheck,
   Sun,
 } from 'lucide-react';
 import { VAULT_EASE } from './MotionPrimitives';
 
-type TabKey = 'overview' | 'snapshots' | 'restore' | 'setup' | 'settings';
+type TabKey = 'overview' | 'snapshots' | 'compare' | 'restore' | 'compliance' | 'setup' | 'settings' | 'access';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -109,26 +112,47 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     </span>
                     <span className="kbd-chip">2</span>
                   </Command.Item>
+                  <Command.Item onSelect={() => run(() => onNavigate('compare'))}>
+                    <span className="cmdk-item-left">
+                      <GitCompare size={15} strokeWidth={1.5} />
+                      Compare &amp; drift
+                    </span>
+                    <span className="kbd-chip">3</span>
+                  </Command.Item>
                   <Command.Item onSelect={() => run(() => onNavigate('restore'))}>
                     <span className="cmdk-item-left">
                       <History size={15} strokeWidth={1.5} />
                       Restore
                     </span>
-                    <span className="kbd-chip">3</span>
+                    <span className="kbd-chip">4</span>
+                  </Command.Item>
+                  <Command.Item onSelect={() => run(() => onNavigate('compliance'))}>
+                    <span className="cmdk-item-left">
+                      <FileCheck2 size={15} strokeWidth={1.5} />
+                      Compliance &amp; audit
+                    </span>
+                    <span className="kbd-chip">5</span>
                   </Command.Item>
                   <Command.Item onSelect={() => run(() => onNavigate('setup'))}>
                     <span className="cmdk-item-left">
                       <Cloud size={15} strokeWidth={1.5} />
                       Storage setup
                     </span>
-                    <span className="kbd-chip">4</span>
+                    <span className="kbd-chip">6</span>
                   </Command.Item>
                   <Command.Item onSelect={() => run(() => onNavigate('settings'))}>
                     <span className="cmdk-item-left">
                       <Settings size={15} strokeWidth={1.5} />
                       Schedules &amp; alerts
                     </span>
-                    <span className="kbd-chip">5</span>
+                    <span className="kbd-chip">7</span>
+                  </Command.Item>
+                  <Command.Item onSelect={() => run(() => onNavigate('access'))}>
+                    <span className="cmdk-item-left">
+                      <ShieldCheck size={15} strokeWidth={1.5} />
+                      Access &amp; sessions
+                    </span>
+                    <span className="kbd-chip">8</span>
                   </Command.Item>
                   <Command.Item onSelect={() => run(onOpenShowcase)}>
                     <span className="cmdk-item-left">

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ChevronDown, ChevronUp, History, Search } from 'lucide-react';
+import { ChevronDown, ChevronUp, Download, GitCompare, History, Search, ShieldCheck, ShieldAlert } from 'lucide-react';
+import { toast } from 'sonner';
 import { api } from '../api/client';
-import type { BackupRunDto, SnapshotIssueItem, SnapshotManifestDto } from '../types';
+import type { BackupRunDto, SnapshotIntegrityResultDto, SnapshotIssueItem, SnapshotManifestDto } from '../types';
 import { FadeRise, SectionHeader, ShaChip, VAULT_EASE } from './MotionPrimitives';
 
 interface SnapshotBrowserProps {
@@ -10,6 +11,7 @@ interface SnapshotBrowserProps {
   initialRunId?: string | null;
   onOpenRestoreIssue: (runId: string, issueKey: string) => void;
   onOpenRestoreSnapshot: (runId: string) => void;
+  onOpenCompare?: (targetRunId: string) => void;
 }
 
 export const SnapshotBrowser: React.FC<SnapshotBrowserProps> = ({
@@ -17,15 +19,58 @@ export const SnapshotBrowser: React.FC<SnapshotBrowserProps> = ({
   initialRunId,
   onOpenRestoreIssue,
   onOpenRestoreSnapshot,
+  onOpenCompare,
 }) => {
   const [selectedRunId, setSelectedRunId] = useState<string>(initialRunId ?? runs[0]?.id ?? '');
   const [manifest, setManifest] = useState<SnapshotManifestDto | null>(null);
   const [issues, setIssues] = useState<SnapshotIssueItem[]>([]);
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [projectFilter, setProjectFilter] = useState('ALL');
   const [dateFilter, setDateFilter] = useState('');
   const [loading, setLoading] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyResult, setVerifyResult] = useState<SnapshotIntegrityResultDto | null>(null);
+  const [exporting, setExporting] = useState(false);
+
+  // 220ms search debounce — eliminates redundant bucket scans on every keystroke
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(query), 220);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  const handleVerifyIntegrity = async () => {
+    if (!selectedRunId) return;
+    setVerifying(true);
+    setVerifyResult(null);
+    try {
+      const res = await api.verifySnapshotIntegrity(selectedRunId);
+      setVerifyResult(res);
+      if (res.verified) {
+        toast.success(`SHA-256 verified across ${res.checkedFiles} files.`);
+      } else {
+        toast.error(`Integrity alert: ${res.mismatchedFiles.length} mismatched, ${res.missingFiles.length} missing.`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Integrity check failed');
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const handleExportBundle = async () => {
+    if (!selectedRunId) return;
+    setExporting(true);
+    try {
+      await api.exportOfflineBundle(selectedRunId);
+      toast.success('Portable offline recovery bundle downloaded');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Export failed');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   useEffect(() => {
     if (initialRunId) setSelectedRunId(initialRunId);
@@ -41,7 +86,7 @@ export const SnapshotBrowser: React.FC<SnapshotBrowserProps> = ({
     setLoading(true);
     Promise.all([
       api.getSnapshotManifest(selectedRunId),
-      api.searchSnapshot(selectedRunId, query, projectFilter),
+      api.searchSnapshot(selectedRunId, debouncedQuery, projectFilter),
     ])
       .then(([m, items]) => {
         if (!cancelled) {
@@ -55,7 +100,7 @@ export const SnapshotBrowser: React.FC<SnapshotBrowserProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [selectedRunId, query, projectFilter]);
+  }, [selectedRunId, debouncedQuery, projectFilter]);
 
   const filteredRuns = dateFilter ? runs.filter((r) => r.createdAt.startsWith(dateFilter)) : runs;
   const maxIssues = Math.max(...(manifest?.projects.map((p) => p.issueCount) ?? [1]), 1);
@@ -67,17 +112,76 @@ export const SnapshotBrowser: React.FC<SnapshotBrowserProps> = ({
         subtitle="Streamed live in memory from your bucket. Search issues by key, summary, or project."
         actions={
           selectedRunId ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => onOpenRestoreSnapshot(selectedRunId)}
-            >
-              <History size={15} strokeWidth={1.6} />
-              Restore snapshot
-            </button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleVerifyIntegrity}
+                disabled={verifying}
+              >
+                <ShieldCheck size={14} strokeWidth={1.6} />
+                {verifying ? 'Verifying…' : 'Verify SHA-256'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleExportBundle}
+                disabled={exporting}
+              >
+                <Download size={14} strokeWidth={1.6} />
+                {exporting ? 'Exporting…' : 'Offline bundle'}
+              </button>
+              {onOpenCompare && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => onOpenCompare(selectedRunId)}
+                >
+                  <GitCompare size={14} strokeWidth={1.6} />
+                  Compare / Drift
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => onOpenRestoreSnapshot(selectedRunId)}
+              >
+                <History size={14} strokeWidth={1.6} />
+                Restore snapshot
+              </button>
+            </div>
           ) : undefined
         }
       />
+
+      {verifyResult && (
+        <div
+          className="card card-pad"
+          role="status"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            borderColor: verifyResult.verified ? 'var(--accent)' : 'var(--danger)',
+          }}
+        >
+          {verifyResult.verified ? (
+            <ShieldCheck size={18} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          ) : (
+            <ShieldAlert size={18} style={{ color: 'var(--danger)', flexShrink: 0 }} />
+          )}
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 500, fontSize: 13.5, color: 'var(--text-primary)' }}>
+              {verifyResult.verified
+                ? `Cryptographic integrity verified (${verifyResult.checkedFiles} files matched SHA-256)`
+                : `Integrity mismatch detected (${verifyResult.mismatchedFiles.length} corrupted, ${verifyResult.missingFiles.length} missing)`}
+            </div>
+            <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+              Manifest hash: {verifyResult.manifestHashMatches ? 'PASS' : 'MISMATCH'} · Checked {verifyResult.checkedAt.slice(0, 19).replace('T', ' ')} UTC
+            </div>
+          </div>
+        </div>
+      )}
 
       <FadeRise className="split-layout">
         {/* Snapshot Timeline (vertical desktop / horizontal scroll mobile) */}
@@ -146,6 +250,11 @@ export const SnapshotBrowser: React.FC<SnapshotBrowserProps> = ({
                   <div className="kv-val mono" style={{ color: 'var(--accent)' }}>
                     {manifest.dedupSavingsPct.toFixed(1)}% saved
                   </div>
+                  {manifest.dedupSavingsPct > 0 && manifest.bytesUploaded > 0 && (
+                    <div className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                      ~${(((manifest.bytesUploaded / Math.max(0.05, 1 - manifest.dedupSavingsPct / 100)) * (manifest.dedupSavingsPct / 100) / 1e9) * 0.023 * 12).toFixed(2)}/yr S3 est.
+                    </div>
+                  )}
                 </div>
                 <div>
                   <div className="kv-label">New / reused blobs</div>

@@ -16,12 +16,29 @@ Parameters:
     Default: 365
     MinValue: 0
     Description: Days to retain noncurrent backup versions (0 = forever)
+  EnableObjectLock:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Enable WORM S3 Object Lock (GOVERNANCE mode) for ransomware immutability
+  ObjectLockDays:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    MaxValue: 3650
+    Description: Default WORM retention days when EnableObjectLock is true
+  KmsKeyArn:
+    Type: String
+    Default: ''
+    Description: Optional customer-managed AWS KMS Key ARN (BYOK). Leave blank for SSE-S3 AES256.
 
 Conditions:
   HasRetentionLimit: !Not
     - !Equals
       - !Ref RetentionDays
       - 0
+  UseObjectLock: !Equals [!Ref EnableObjectLock, 'true']
+  UseCustomerKms: !Not [!Equals [!Ref KmsKeyArn, '']]
 
 Resources:
   JiraBackupBucket:
@@ -30,10 +47,21 @@ Resources:
     UpdateReplacePolicy: Retain
     Properties:
       BucketName: !Ref BucketName
+      ObjectLockEnabled: !If [UseObjectLock, true, !Ref AWS::NoValue]
+      ObjectLockConfiguration: !If
+        - UseObjectLock
+        - ObjectLockEnabled: Enabled
+          Rule:
+            DefaultRetention:
+              Mode: GOVERNANCE
+              Days: !Ref ObjectLockDays
+        - !Ref AWS::NoValue
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
-              SSEAlgorithm: AES256
+              SSEAlgorithm: !If [UseCustomerKms, 'aws:kms', 'AES256']
+              KMSMasterKeyID: !If [UseCustomerKms, !Ref KmsKeyArn, !Ref AWS::NoValue]
+            BucketKeyEnabled: !If [UseCustomerKms, true, !Ref AWS::NoValue]
       VersioningConfiguration:
         Status: Enabled
       PublicAccessBlockConfiguration:
@@ -104,6 +132,7 @@ Resources:
                   - s3:ListBucket
                   - s3:GetBucketVersioning
                   - s3:GetEncryptionConfiguration
+                  - s3:GetBucketObjectLockConfiguration
                 Resource: !GetAtt JiraBackupBucket.Arn
               # s3:GetObject authorizes both GetObject and HeadObject.
               # Delete permissions are intentionally omitted for immutability.
