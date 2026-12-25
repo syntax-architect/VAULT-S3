@@ -12,6 +12,10 @@ export interface AppConfig {
   forgeAppId: string;
   forgeJwksUrl: string;
   forgeIssuer: string | null;
+  clerkIssuer: string | null;
+  clerkJwksUrl: string | null;
+  clerkAuthorizedParties: string[];
+  clerkWebhookSecret: string | null;
   vaultS3AwsAccountId: string;
   cfTemplateUrl: string;
   corsOrigins: string[];
@@ -91,6 +95,31 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     'CF_TEMPLATE_URL'
   );
 
+  const clerkIssuerRaw = env.CLERK_ISSUER?.trim() || null;
+  const clerkIssuer = clerkIssuerRaw
+    ? assertHttpsUrl(clerkIssuerRaw, 'CLERK_ISSUER').replace(/\/+$/, '')
+    : null;
+  const clerkJwksRaw = env.CLERK_JWKS_URL?.trim() || null;
+  const clerkJwksUrl = clerkJwksRaw
+    ? assertHttpsUrl(clerkJwksRaw, 'CLERK_JWKS_URL')
+    : clerkIssuer
+      ? `${clerkIssuer}/.well-known/jwks.json`
+      : null;
+
+  const clerkAuthorizedParties = (env.CLERK_AUTHORIZED_PARTIES ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  if (isProd && clerkAuthorizedParties.includes('*')) {
+    throw new Error('CLERK_AUTHORIZED_PARTIES must not contain wildcard "*" in production');
+  }
+
+  const clerkWebhookSecret = env.CLERK_WEBHOOK_SECRET?.trim() || null;
+  if (clerkWebhookSecret && !clerkWebhookSecret.startsWith('whsec_')) {
+    throw new Error('CLERK_WEBHOOK_SECRET must start with "whsec_"');
+  }
+
   const trustProxyRaw = env.TRUST_PROXY?.trim().toLowerCase();
   const trustProxy = trustProxyRaw === 'true' ? true : trustProxyRaw === 'false' ? false : isProd;
 
@@ -105,6 +134,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     forgeAppId: env.FORGE_APP_ID?.trim() || 'ari:cloud:ecosystem::app/local-dev-vaults3',
     forgeJwksUrl,
     forgeIssuer: env.FORGE_ISSUER?.trim() || null,
+    clerkIssuer,
+    clerkJwksUrl,
+    clerkAuthorizedParties,
+    clerkWebhookSecret,
     vaultS3AwsAccountId: env.VAULTS3_AWS_ACCOUNT_ID?.trim() || '000000000000',
     cfTemplateUrl,
     corsOrigins,

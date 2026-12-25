@@ -1,13 +1,13 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ReactLenis, useLenis, type LenisRef } from 'lenis/react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ArrowRight, FileCheck2 } from 'lucide-react';
+import { BrandMark } from '../BrandMark';
 import { HeroSection } from './HeroSection';
 import { ArchitecturePipeline } from './ArchitecturePipeline';
 import { InteractiveDiffTeaser } from './InteractiveDiffTeaser';
 import { PricingComparison } from './PricingComparison';
-import { VaultS3Mark } from './shared';
 import './showcase.css';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -18,7 +18,7 @@ export interface ShowcasePageProps {
   onToggleTheme: () => void;
 }
 
-const LenisScrollTriggerSync: React.FC = () => {
+const LenisScrollTriggerSync: React.FC<{ paused: boolean }> = ({ paused }) => {
   const lenis = useLenis(() => {
     ScrollTrigger.update();
   });
@@ -27,6 +27,15 @@ const LenisScrollTriggerSync: React.FC = () => {
     if (!lenis) return;
     ScrollTrigger.refresh();
   }, [lenis]);
+
+  useEffect(() => {
+    if (!lenis) return;
+    if (paused) {
+      lenis.stop();
+    } else {
+      lenis.start();
+    }
+  }, [lenis, paused]);
 
   return null;
 };
@@ -37,6 +46,9 @@ export const ShowcasePage: React.FC<ShowcasePageProps> = ({
   onToggleTheme,
 }) => {
   const lenisRef = useRef<LenisRef>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const progressBarRef = useRef<HTMLDivElement>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   useEffect(() => {
     const updateTicker = (time: number) => {
@@ -46,10 +58,32 @@ export const ShowcasePage: React.FC<ShowcasePageProps> = ({
     gsap.ticker.add(updateTicker);
     gsap.ticker.lagSmoothing(0);
 
-    const refreshTimer = window.setTimeout(() => ScrollTrigger.refresh(), 120);
+    const mm = gsap.matchMedia();
+    if (progressBarRef.current && pageRef.current) {
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        gsap.fromTo(
+          progressBarRef.current,
+          { scaleX: 0 },
+          {
+            scaleX: 1,
+            ease: 'none',
+            scrollTrigger: {
+              trigger: pageRef.current,
+              start: 'top top',
+              end: 'bottom bottom',
+              scrub: 0.15,
+              invalidateOnRefresh: true,
+            },
+          }
+        );
+      });
+    }
+
+    const refreshTimer = window.setTimeout(() => ScrollTrigger.refresh(), 140);
 
     return () => {
       window.clearTimeout(refreshTimer);
+      mm.revert();
       gsap.ticker.remove(updateTicker);
       gsap.ticker.lagSmoothing(500, 33);
     };
@@ -86,11 +120,18 @@ export const ShowcasePage: React.FC<ShowcasePageProps> = ({
         lerp: 0.09,
       }}
     >
-      <div className="vs3-showcase" data-showcase-theme={theme}>
-        <LenisScrollTriggerSync />
+      <div ref={pageRef} className="vs3-showcase" data-showcase-theme={theme}>
+        <div
+          ref={progressBarRef}
+          className="vs3-scroll-progress"
+          aria-hidden="true"
+        />
+        <LenisScrollTriggerSync paused={drawerOpen} />
+
         <HeroSection
           onOpenConsole={onOpenConsole}
           onNavigate={handleNavigate}
+          onDrawerToggle={setDrawerOpen}
           theme={theme}
           onToggleTheme={onToggleTheme}
         />
@@ -106,9 +147,7 @@ export const ShowcasePage: React.FC<ShowcasePageProps> = ({
             <div className="vs3-footer-inner">
               <div className="vs3-footer-left">
                 <div className="vs3-brand" style={{ cursor: 'default' }}>
-                  <VaultS3Mark size={20} />
-                  <span className="vs3-brand-name">VaultS3</span>
-                  <span className="vs3-brand-ver">Jira Cloud BYO-S3</span>
+                  <BrandMark size={24} showWordmark subtitle="Jira Cloud BYO-S3" />
                 </div>
                 <p className="vs3-footer-note">
                   Built on Atlassian Forge + Forge Remote with strict tenant isolation. Every backup

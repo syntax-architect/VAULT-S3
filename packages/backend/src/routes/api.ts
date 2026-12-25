@@ -3,25 +3,50 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   alertChannelCreateSchema,
   buildCloudFormationLaunchUrl,
+  clerkOrgIdSchema,
+  clerkUserIdSchema,
   encryptSecret,
+  evaluateRoleChangeAllowed,
+  getPermissionsForRole,
+  hasPermission,
   manualBackupTriggerSchema,
+  memberRoleUpdateSchema,
+  memberStatusUpdateSchema,
+  normalizeClerkOrgRole,
   restoreDryRunRequestSchema,
   restoreExecuteRequestSchema,
   safeAwsRegionSchema,
   safeIdSchema,
   sanitizeDownloadFilename,
   scheduleUpdateSchema,
+  sessionRevokeSchema,
   storageConnectSchema,
   type AlertChannel,
   type AlertChannelPublic,
   type BackupRun,
+  type OrganizationMember,
+  type Permission,
   type Soc2ReportData,
   type StorageConnection,
   type StorageConnectionPublic,
-  type Tenant
+  type Tenant,
+  type UserSession,
+  type UserSessionPublic
 } from '@vaults3/shared';
 import type { AppConfig } from '../config.js';
-import { FitAuthError, type FitVerifier, type VerifiedTenantAuth } from '../auth/fit-verifier.js';
+import { FitAuthError, type FitVerifier } from '../auth/fit-verifier.js';
+import {
+  verifyClerkWebhookSignature,
+  WebhookSignatureError,
+  type ClerkVerifier
+} from '../auth/clerk-verifier.js';
+import {
+  AuthResolutionError,
+  hashClientIp,
+  summarizeUserAgent,
+  UnifiedAuthResolver,
+  type UnifiedVerifiedAuth
+} from '../auth/auth-resolver.js';
 import type { StorageConnectionRecord, TenantRepository } from '../db/repository.js';
 import { createStorageAdapter, normalizePrefix, type StorageAdapter } from '../storage/index.js';
 import type { JiraV3Client } from '../jira/index.js';
@@ -40,8 +65,10 @@ import {
 
 declare module 'fastify' {
   interface FastifyRequest {
-    tenantAuth?: VerifiedTenantAuth;
+    tenantAuth?: UnifiedVerifiedAuth;
     tenant?: Tenant;
+    currentMember?: OrganizationMember | null;
+    currentSession?: UserSession | null;
   }
 }
 
@@ -49,6 +76,7 @@ export interface ApiRouteDeps {
   config: AppConfig;
   repository: TenantRepository;
   fitVerifier: FitVerifier;
+  clerkVerifier?: ClerkVerifier | null;
   jobQueue: VaultS3JobQueue;
   alertDispatcher: AlertDispatcher;
   snapshotBrowser: SnapshotBrowserService;
@@ -57,6 +85,31 @@ export interface ApiRouteDeps {
   storageMode?: 'postgres' | 'memory';
   resolveStorageAdapter?: (connection: StorageConnection) => StorageAdapter;
   resolveJiraClient?: (tenant: { tenantId: string; cloudId: string; siteUrl: string }) => JiraV3Client;
+}
+
+function redactSession(
+  session: UserSession,
+  currentSessionId: string | null | undefined,
+  memberById?: Map<string, OrganizationMember>
+): UserSessionPublic {
+  const member = session.memberId && memberById ? memberById.get(session.memberId) : undefined;
+  return {
+    id: session.id,
+    tenantId: session.tenantId,
+    memberId: session.memberId ?? null,
+    memberEmail: member?.email ?? null,
+    memberDisplayName: member?.displayName ?? null,
+    actorAccountId: session.actorAccountId,
+    authProvider: session.authProvider,
+    userAgentSummary: session.userAgentSummary ?? null,
+    status: session.status,
+    revokedReason: session.revokedReason ?? null,
+    isCurrent: Boolean(currentSessionId && session.id === currentSessionId),
+    lastSeenAt: session.lastSeenAt,
+    expiresAt: session.expiresAt ?? null,
+    createdAt: session.createdAt,
+    revokedAt: session.revokedAt ?? null
+  };
 }
 
 interface EphemeralDryRunScope {
@@ -141,7 +194,11 @@ function computeHealthPct(runs: BackupRun[], days: number): {
 }
 
 export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): void {
-  const { config, repository, fitVerifier, jobQueue, snapshotBrowser } = deps;
+  const { config, repository, fitVerifier, clerkVerifier, jobQueue, snapshotBrowser } = deps;
+  const authResolver = new UnifiedAuthResolver({
+    fitVerifier,
+    clerkVerifier: clerkVerifier ?? null
+  });
   const snapshotIntegrityVerifier = deps.snapshotIntegrityVerifier ?? new SnapshotIntegrityVerifier();
   const rateLimiter = deps.rateLimiter ?? new TenantRateLimitGuard({ enabled: false });
   const storageMode = deps.storageMode ?? (config.databaseUrl ? 'postgres' : 'memory');
@@ -188,18 +245,222 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
     }
   });
 
-  // Scoped plugin for all /api/v1/* endpoints — strict FIT JWT verification, tenant bootstrap & rate limiting
+  // Scoped plugin for Clerk Svix Webhooks (exact raw body verification, zero JWT required)
+  app.register(async (wh) => {
+    wh.addContentTypeParser(
+      'application/json',
+      { parseAs: 'buffer' },
+      (_req, body, done) => {
+        done(null, body);
+      }
+    );
+
+    wh.post('/api/v1/webhooks/clerk', async (req, reply) => {
+      if (!config.clerkWebhookSecret) {
+        return reply.code(503).send({
+          error: 'webhook_not_configured',
+          message: 'Clerk webhook verification secret is not configured'
+        });
+      }
+
+      const rawBody = Buffer.isBuffer(req.body)
+        ? req.body
+        : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? ''), 'utf8');
+
+      let verifiedSvix: ReturnType<typeof verifyClerkWebhookSignature>;
+      try {
+        verifiedSvix = verifyClerkWebhookSignature({
+          rawBody,
+          headers: req.headers,
+          secret: config.clerkWebhookSecret
+        });
+      } catch (err) {
+        const msg = err instanceof WebhookSignatureError ? err.message : 'Invalid webhook signature';
+        return reply.code(401).send({ error: 'invalid_webhook_signature', message: msg });
+      }
+
+      let event: { type?: string; data?: Record<string, unknown> };
+      try {
+        event = JSON.parse(rawBody.toString('utf8')) as { type?: string; data?: Record<string, unknown> };
+      } catch {
+        return reply.code(400).send({ error: 'bad_request', message: 'Invalid JSON payload' });
+      }
+
+      const eventType = typeof event.type === 'string' ? event.type : 'unknown';
+      const isNew = await repository.recordWebhookEventIfNew('clerk', verifiedSvix.svixId, eventType);
+      if (!isNew) {
+        return reply.code(200).send({ received: true, duplicate: true });
+      }
+
+      const data = event.data ?? {};
+
+      if (eventType === 'session.revoked' || eventType === 'session.ended') {
+        const sid = typeof data.id === 'string' ? data.id : null;
+        if (sid && safeIdSchema.safeParse(sid).success) {
+          const revoked = await repository.revokeSessionByExternalId(
+            `clerk:${sid}`,
+            eventType === 'session.revoked' ? 'revoked_by_clerk' : 'ended_in_clerk'
+          );
+          if (revoked) {
+            await repository.appendAuditLog(revoked.tenantId, {
+              actorAccountId: 'clerk_webhook',
+              action: 'session.revoked',
+              resourceType: 'session',
+              resourceId: revoked.id,
+              details: { reason: eventType }
+            });
+          }
+        }
+      } else if (
+        eventType === 'organizationMembership.created' ||
+        eventType === 'organizationMembership.updated'
+      ) {
+        const orgData = (data.organization as Record<string, unknown> | undefined) ?? {};
+        const pubUser = (data.public_user_data as Record<string, unknown> | undefined) ?? {};
+        const orgIdCheck = clerkOrgIdSchema.safeParse(orgData.id);
+        const userIdCheck = clerkUserIdSchema.safeParse(pubUser.user_id);
+        if (orgIdCheck.success && userIdCheck.success) {
+          const slug = typeof orgData.slug === 'string' ? orgData.slug.trim() : '';
+          const siteUrl =
+            slug && /^[a-z0-9-]+$/i.test(slug)
+              ? `https://${slug.toLowerCase()}.atlassian.net`
+              : `https://${encodeURIComponent(orgIdCheck.data)}.vaults3.local`;
+          const tenant = await repository.ensureTenant({
+            cloudId: orgIdCheck.data,
+            clerkOrgId: orgIdCheck.data,
+            siteUrl
+          });
+          const emailRaw = typeof pubUser.identifier === 'string' ? pubUser.identifier.trim().toLowerCase() : '';
+          const email = emailRaw.includes('@') ? emailRaw : `${userIdCheck.data}@clerk.local`;
+          const nameParts = [pubUser.first_name, pubUser.last_name]
+            .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+            .join(' ')
+            .trim();
+          const role = normalizeClerkOrgRole(typeof data.role === 'string' ? data.role : 'viewer');
+
+          const member = await repository.upsertMember(tenant.id, {
+            clerkUserId: userIdCheck.data,
+            email,
+            displayName: nameParts || email.split('@')[0] || userIdCheck.data,
+            role,
+            status: 'active',
+            preserveExistingRole: false
+          });
+          await repository.appendAuditLog(tenant.id, {
+            actorAccountId: 'clerk_webhook',
+            action: eventType === 'organizationMembership.created' ? 'member.added' : 'member.role_synced',
+            resourceType: 'member',
+            resourceId: member.id,
+            details: { role }
+          });
+        }
+      } else if (eventType === 'organizationMembership.deleted') {
+        const orgData = (data.organization as Record<string, unknown> | undefined) ?? {};
+        const pubUser = (data.public_user_data as Record<string, unknown> | undefined) ?? {};
+        const orgIdCheck = clerkOrgIdSchema.safeParse(orgData.id);
+        const userIdCheck = clerkUserIdSchema.safeParse(pubUser.user_id);
+        if (orgIdCheck.success && userIdCheck.success) {
+          const tenant = await repository.getTenantByClerkOrgId(orgIdCheck.data);
+          if (tenant) {
+            const member = await repository.getMemberByClerkUserId(tenant.id, userIdCheck.data);
+            if (member) {
+              const ownersCount = await repository.countActiveOwners(tenant.id);
+              if (!(member.role === 'owner' && member.status === 'active' && ownersCount <= 1)) {
+                await repository.updateMemberStatus(tenant.id, member.id, 'suspended');
+              }
+              await repository.revokeAllSessionsForMember(tenant.id, member.id, {
+                reason: 'removed_from_clerk_org'
+              });
+              await repository.appendAuditLog(tenant.id, {
+                actorAccountId: 'clerk_webhook',
+                action: 'member.removed_via_clerk',
+                resourceType: 'member',
+                resourceId: member.id
+              });
+            }
+          }
+        }
+      } else if (eventType === 'user.deleted') {
+        const userIdCheck = clerkUserIdSchema.safeParse(data.id);
+        if (userIdCheck.success && repository.suspendMemberAcrossTenants) {
+          await repository.suspendMemberAcrossTenants(userIdCheck.data);
+        }
+      }
+
+      return reply.code(200).send({ received: true, eventType });
+    });
+  });
+
+  // Scoped plugin for all /api/v1/* endpoints — strict FIT or Clerk JWT verification,
+  // server-side session revocation, RBAC, tenant bootstrap & rate limiting.
   app.register(
     async (api) => {
       api.addHook('preHandler', async (req: FastifyRequest, reply: FastifyReply) => {
         try {
-          const verified = await fitVerifier.verifyHeader(req.headers.authorization);
-          req.tenantAuth = verified;
-          req.tenant = await repository.ensureTenant({
+          const verified = await authResolver.verifyRequestHeaders(req.headers);
+
+          // Server-side instant session revocation check (blocks revoked JWTs before exp)
+          const existingSession = await repository.getSessionByExternalId(verified.externalSessionId);
+          if (existingSession && existingSession.status !== 'active') {
+            return reply.code(401).send({
+              error: 'session_revoked',
+              message: 'Session has been revoked or expired. Please sign in again.'
+            });
+          }
+
+          const tenant = await repository.ensureTenant({
             cloudId: verified.cloudId,
-            siteUrl: verified.siteUrl
+            siteUrl: verified.siteUrl,
+            clerkOrgId: verified.clerkOrgId ?? null
           });
+
+          let currentMember: OrganizationMember | null = null;
+          let effectiveRole = verified.role;
+
+          if (verified.authProvider === 'clerk' && verified.clerkUserId) {
+            currentMember = await repository.upsertMember(tenant.id, {
+              clerkUserId: verified.clerkUserId,
+              email: verified.email ?? `${verified.clerkUserId}@clerk.local`,
+              displayName: verified.displayName ?? verified.clerkUserId,
+              role: verified.role,
+              status: 'active',
+              lastLoginAt: new Date().toISOString(),
+              // Prevent stale JWT from re-escalating a role after admin demotion
+              preserveExistingRole: true
+            });
+
+            if (currentMember.status === 'suspended') {
+              return reply.code(403).send({
+                error: 'member_suspended',
+                message: 'Your organization access has been suspended. Contact an administrator.'
+              });
+            }
+            effectiveRole = currentMember.role;
+          }
+
+          const session = await repository.upsertSession(tenant.id, {
+            memberId: currentMember?.id ?? null,
+            actorAccountId: verified.accountId,
+            externalSessionId: verified.externalSessionId,
+            authProvider: verified.authProvider,
+            ipHash: hashClientIp(req.ip, config.masterEncryptionKey),
+            userAgentSummary: summarizeUserAgent(req.headers['user-agent']),
+            expiresAt: verified.tokenExpiresAt
+              ? new Date(verified.tokenExpiresAt * 1000).toISOString()
+              : null
+          });
+
+          req.tenantAuth = { ...verified, role: effectiveRole };
+          req.tenant = tenant;
+          req.currentMember = currentMember;
+          req.currentSession = session;
         } catch (err) {
+          if (err instanceof AuthResolutionError) {
+            return reply.code(err.statusCode).send({
+              error: err.statusCode === 403 ? 'forbidden' : 'unauthorized',
+              message: err.message
+            });
+          }
           const message = err instanceof FitAuthError ? err.message : 'Unauthorized';
           return reply.code(401).send({ error: 'unauthorized', message });
         }
@@ -220,12 +481,300 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
         }
       });
 
-      const requireTenant = (req: FastifyRequest): { tenant: Tenant; auth: VerifiedTenantAuth } => {
+      const requireTenant = (req: FastifyRequest): { tenant: Tenant; auth: UnifiedVerifiedAuth } => {
         if (!req.tenant || !req.tenantAuth) {
           throw new FitAuthError('Missing verified tenant context');
         }
         return { tenant: req.tenant, auth: req.tenantAuth };
       };
+
+      const enforcePermission = (
+        req: FastifyRequest,
+        reply: FastifyReply,
+        permission: Permission
+      ): { tenant: Tenant; auth: UnifiedVerifiedAuth } | null => {
+        const ctx = requireTenant(req);
+        if (!hasPermission(ctx.auth.role, permission)) {
+          void reply.code(403).send({
+            error: 'forbidden',
+            message: `Insufficient role (${ctx.auth.role}) for required permission: ${permission}`
+          });
+          return null;
+        }
+        return ctx;
+      };
+
+      // ── Authenticated Identity & Self-Service Session Control ────────────
+      api.get('/auth/me', async (req) => {
+        const { tenant, auth } = requireTenant(req);
+        return {
+          authProvider: auth.authProvider,
+          role: auth.role,
+          permissions: getPermissionsForRole(auth.role),
+          user: {
+            accountId: auth.accountId,
+            clerkUserId: auth.clerkUserId ?? null,
+            email: req.currentMember?.email ?? auth.email ?? null,
+            displayName: req.currentMember?.displayName ?? auth.displayName ?? auth.accountId,
+            memberId: req.currentMember?.id ?? null,
+            status: req.currentMember?.status ?? 'active'
+          },
+          tenant: {
+            id: tenant.id,
+            cloudId: tenant.cloudId,
+            clerkOrgId: tenant.clerkOrgId ?? null,
+            siteUrl: tenant.siteUrl,
+            planTier: tenant.planTier,
+            licensedUsers: tenant.licensedUsers
+          },
+          session: req.currentSession
+            ? redactSession(req.currentSession, req.currentSession.id)
+            : null
+        };
+      });
+
+      api.get('/auth/sessions', async (req) => {
+        const { tenant, auth } = requireTenant(req);
+        const sessions = await repository.listSessionsForActor(tenant.id, auth.accountId, 50);
+        return {
+          sessions: sessions.map((s) => redactSession(s, req.currentSession?.id))
+        };
+      });
+
+      api.post('/auth/sessions/:sessionId/revoke', async (req, reply) => {
+        const { tenant, auth } = requireTenant(req);
+        const { sessionId } = req.params as { sessionId: string };
+        if (!safeIdSchema.safeParse(sessionId).success) {
+          return reply.code(400).send({ error: 'validation_error', message: 'Invalid sessionId parameter' });
+        }
+        const parsed = sessionRevokeSchema.safeParse(req.body ?? {});
+        if (!parsed.success) {
+          return reply.code(400).send({ error: 'validation_error', message: 'Invalid revoke payload' });
+        }
+        const existing = await repository.getSessionById(tenant.id, sessionId);
+        if (!existing || existing.actorAccountId !== auth.accountId) {
+          return reply.code(404).send({ error: 'not_found', message: 'Session not found' });
+        }
+        const revoked = await repository.revokeSession(tenant.id, existing.id, {
+          reason: parsed.data.reason ?? 'revoked_by_user',
+          revokedByMemberId: req.currentMember?.id ?? null
+        });
+        await repository.appendAuditLog(tenant.id, {
+          actorAccountId: auth.accountId,
+          action: 'session.revoked_self',
+          resourceType: 'session',
+          resourceId: existing.id
+        });
+        return {
+          session: revoked ? redactSession(revoked, req.currentSession?.id) : null
+        };
+      });
+
+      api.post('/auth/logout', async (req) => {
+        const { tenant, auth } = requireTenant(req);
+        if (req.currentSession) {
+          await repository.revokeSession(tenant.id, req.currentSession.id, {
+            reason: 'user_logout',
+            revokedByMemberId: req.currentMember?.id ?? null
+          });
+          await repository.appendAuditLog(tenant.id, {
+            actorAccountId: auth.accountId,
+            action: 'auth.logout',
+            resourceType: 'auth',
+            resourceId: req.currentSession.id
+          });
+        }
+        return { loggedOut: true };
+      });
+
+      // ── B2B Organization Members & Session Administration (Admin/Owner) ──
+      api.get('/admin/members', async (req, reply) => {
+        const ctx = enforcePermission(req, reply, 'members:read');
+        if (!ctx) return;
+        const members = await repository.listMembers(ctx.tenant.id);
+        return { members };
+      });
+
+      api.patch('/admin/members/:memberId/role', async (req, reply) => {
+        const ctx = enforcePermission(req, reply, 'members:manage');
+        if (!ctx) return;
+        const { memberId } = req.params as { memberId: string };
+        if (!safeIdSchema.safeParse(memberId).success) {
+          return reply.code(400).send({ error: 'validation_error', message: 'Invalid memberId parameter' });
+        }
+        const parsed = memberRoleUpdateSchema.safeParse(req.body);
+        if (!parsed.success) {
+          return reply.code(400).send({
+            error: 'validation_error',
+            message: 'Invalid role update payload',
+            issues: parsed.error.issues
+          });
+        }
+
+        const target = await repository.getMemberById(ctx.tenant.id, memberId);
+        if (!target) {
+          return reply.code(404).send({ error: 'not_found', message: 'Organization member not found' });
+        }
+
+        const activeOwnerCount = await repository.countActiveOwners(ctx.tenant.id);
+        const decision = evaluateRoleChangeAllowed({
+          actorRole: ctx.auth.role,
+          actorMemberId: req.currentMember?.id ?? ctx.auth.accountId,
+          targetMemberId: target.id,
+          targetCurrentRole: target.role,
+          nextRole: parsed.data.role,
+          activeOwnerCount
+        });
+        if (!decision.allowed) {
+          return reply.code(decision.code === 'last_owner' ? 409 : 403).send({
+            error: decision.code,
+            message: decision.reason
+          });
+        }
+
+        const updated = await repository.updateMemberRole(ctx.tenant.id, target.id, parsed.data.role);
+        await repository.appendAuditLog(ctx.tenant.id, {
+          actorAccountId: ctx.auth.accountId,
+          action: 'member.role_updated',
+          resourceType: 'member',
+          resourceId: target.id,
+          details: { previousRole: target.role, nextRole: parsed.data.role }
+        });
+        return { member: updated };
+      });
+
+      api.post('/admin/members/:memberId/status', async (req, reply) => {
+        const ctx = enforcePermission(req, reply, 'members:manage');
+        if (!ctx) return;
+        const { memberId } = req.params as { memberId: string };
+        if (!safeIdSchema.safeParse(memberId).success) {
+          return reply.code(400).send({ error: 'validation_error', message: 'Invalid memberId parameter' });
+        }
+        const parsed = memberStatusUpdateSchema.safeParse(req.body);
+        if (!parsed.success) {
+          return reply.code(400).send({
+            error: 'validation_error',
+            message: 'Invalid member status payload',
+            issues: parsed.error.issues
+          });
+        }
+
+        const target = await repository.getMemberById(ctx.tenant.id, memberId);
+        if (!target) {
+          return reply.code(404).send({ error: 'not_found', message: 'Organization member not found' });
+        }
+
+        if (req.currentMember?.id === target.id) {
+          return reply.code(403).send({
+            error: 'self_modification',
+            message: 'You cannot suspend or alter your own status'
+          });
+        }
+        if (target.role === 'owner' && !hasPermission(ctx.auth.role, 'members:manage_owners')) {
+          return reply.code(403).send({
+            error: 'forbidden',
+            message: 'Only an organization owner can suspend or reactivate another owner'
+          });
+        }
+        if (target.role === 'owner' && parsed.data.status === 'suspended') {
+          const activeOwners = await repository.countActiveOwners(ctx.tenant.id);
+          if (activeOwners <= 1) {
+            return reply.code(409).send({
+              error: 'last_owner',
+              message: 'Cannot suspend the last active owner of the organization'
+            });
+          }
+        }
+
+        const updated = await repository.updateMemberStatus(ctx.tenant.id, target.id, parsed.data.status);
+        let sessionsRevoked = 0;
+        if (parsed.data.status === 'suspended') {
+          sessionsRevoked = await repository.revokeAllSessionsForMember(ctx.tenant.id, target.id, {
+            reason: parsed.data.reason ?? 'member_suspended',
+            revokedByMemberId: req.currentMember?.id ?? null
+          });
+        }
+
+        await repository.appendAuditLog(ctx.tenant.id, {
+          actorAccountId: ctx.auth.accountId,
+          action: parsed.data.status === 'suspended' ? 'member.suspended' : 'member.reactivated',
+          resourceType: 'member',
+          resourceId: target.id,
+          details: { status: parsed.data.status, sessionsRevoked }
+        });
+        return { member: updated, sessionsRevoked };
+      });
+
+      api.get('/admin/sessions', async (req, reply) => {
+        const ctx = enforcePermission(req, reply, 'sessions:org_manage');
+        if (!ctx) return;
+        const query = req.query as { limit?: string };
+        const limit = clampLimit(query.limit, 100, 200);
+        const [sessions, members] = await Promise.all([
+          repository.listSessionsForTenant(ctx.tenant.id, limit),
+          repository.listMembers(ctx.tenant.id)
+        ]);
+        const memberById = new Map(members.map((m) => [m.id, m]));
+        return {
+          sessions: sessions.map((s) => redactSession(s, req.currentSession?.id, memberById))
+        };
+      });
+
+      api.post('/admin/sessions/:sessionId/revoke', async (req, reply) => {
+        const ctx = enforcePermission(req, reply, 'sessions:org_manage');
+        if (!ctx) return;
+        const { sessionId } = req.params as { sessionId: string };
+        if (!safeIdSchema.safeParse(sessionId).success) {
+          return reply.code(400).send({ error: 'validation_error', message: 'Invalid sessionId parameter' });
+        }
+        const parsed = sessionRevokeSchema.safeParse(req.body ?? {});
+        if (!parsed.success) {
+          return reply.code(400).send({ error: 'validation_error', message: 'Invalid revoke payload' });
+        }
+
+        const existing = await repository.getSessionById(ctx.tenant.id, sessionId);
+        if (!existing) {
+          return reply.code(404).send({ error: 'not_found', message: 'Session not found' });
+        }
+        const revoked = await repository.revokeSession(ctx.tenant.id, existing.id, {
+          reason: parsed.data.reason ?? 'revoked_by_admin',
+          revokedByMemberId: req.currentMember?.id ?? null
+        });
+        await repository.appendAuditLog(ctx.tenant.id, {
+          actorAccountId: ctx.auth.accountId,
+          action: 'session.revoked_by_admin',
+          resourceType: 'session',
+          resourceId: existing.id
+        });
+        return {
+          session: revoked ? redactSession(revoked, req.currentSession?.id) : null
+        };
+      });
+
+      api.post('/admin/members/:memberId/revoke-all-sessions', async (req, reply) => {
+        const ctx = enforcePermission(req, reply, 'sessions:org_manage');
+        if (!ctx) return;
+        const { memberId } = req.params as { memberId: string };
+        if (!safeIdSchema.safeParse(memberId).success) {
+          return reply.code(400).send({ error: 'validation_error', message: 'Invalid memberId parameter' });
+        }
+        const target = await repository.getMemberById(ctx.tenant.id, memberId);
+        if (!target) {
+          return reply.code(404).send({ error: 'not_found', message: 'Organization member not found' });
+        }
+        const revokedCount = await repository.revokeAllSessionsForMember(ctx.tenant.id, target.id, {
+          reason: 'revoked_all_by_admin',
+          revokedByMemberId: req.currentMember?.id ?? null
+        });
+        await repository.appendAuditLog(ctx.tenant.id, {
+          actorAccountId: ctx.auth.accountId,
+          action: 'session.revoked_all_for_member',
+          resourceType: 'session',
+          resourceId: target.id,
+          details: { revokedCount }
+        });
+        return { memberId: target.id, revokedCount };
+      });
 
       // ── Tenant Overview KPIs ─────────────────────────────────────────────
       api.get('/tenant/overview', async (req) => {
@@ -352,7 +901,9 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
       });
 
       api.post('/storage/connect', async (req, reply) => {
-        const { tenant, auth } = requireTenant(req);
+        const ctx = enforcePermission(req, reply, 'storage:manage');
+        if (!ctx) return;
+        const { tenant, auth } = ctx;
         const parsed = storageConnectSchema.safeParse(req.body);
         if (!parsed.success) {
           return reply.code(400).send({
@@ -421,7 +972,9 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
       });
 
       api.post('/storage/verify', async (req, reply) => {
-        const { tenant, auth } = requireTenant(req);
+        const ctx = enforcePermission(req, reply, 'storage:verify');
+        if (!ctx) return;
+        const { tenant, auth } = ctx;
         const conn = await repository.getStorageConnection(tenant.id);
         if (!conn || conn.bucketName === 'pending-onboarding') {
           return reply.code(400).send({
@@ -477,7 +1030,9 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
       });
 
       api.put('/schedules', async (req, reply) => {
-        const { tenant, auth } = requireTenant(req);
+        const ctx = enforcePermission(req, reply, 'schedules:manage');
+        if (!ctx) return;
+        const { tenant, auth } = ctx;
         const parsed = scheduleUpdateSchema.safeParse(req.body);
         if (!parsed.success) {
           return reply.code(400).send({
@@ -524,7 +1079,9 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
       });
 
       api.post('/runs/trigger', async (req, reply) => {
-        const { tenant, auth } = requireTenant(req);
+        const ctx = enforcePermission(req, reply, 'runs:trigger');
+        if (!ctx) return;
+        const { tenant, auth } = ctx;
         const parsed = manualBackupTriggerSchema.safeParse(req.body ?? {});
         if (!parsed.success) {
           return reply.code(400).send({
@@ -666,7 +1223,9 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
 
       // ── Snapshot Integrity Verifier (Streaming SHA-256 Audit) ────────────
       api.post('/snapshots/:runId/verify-integrity', async (req, reply) => {
-        const { tenant, auth } = requireTenant(req);
+        const ctx = enforcePermission(req, reply, 'snapshots:verify');
+        if (!ctx) return;
+        const { tenant, auth } = ctx;
         const { runId } = req.params as { runId: string };
         if (!safeIdSchema.safeParse(runId).success) {
           return reply.code(400).send({ error: 'validation_error', message: 'Invalid runId parameter' });
@@ -712,7 +1271,9 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
       });
 
       api.post('/restores/dry-run', async (req, reply) => {
-        const { tenant, auth } = requireTenant(req);
+        const ctx = enforcePermission(req, reply, 'restores:dry_run');
+        if (!ctx) return;
+        const { tenant, auth } = ctx;
         const parsed = restoreDryRunRequestSchema.safeParse(req.body);
         if (!parsed.success) {
           return reply.code(400).send({
@@ -792,7 +1353,9 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
       });
 
       api.post('/restores/:restoreJobId/execute', async (req, reply) => {
-        const { tenant, auth } = requireTenant(req);
+        const ctx = enforcePermission(req, reply, 'restores:execute');
+        if (!ctx) return;
+        const { tenant, auth } = ctx;
         const { restoreJobId } = req.params as { restoreJobId: string };
         if (!safeIdSchema.safeParse(restoreJobId).success) {
           return reply.code(400).send({ error: 'validation_error', message: 'Invalid restoreJobId parameter' });
@@ -924,7 +1487,9 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
       });
 
       api.post('/alerts', async (req, reply) => {
-        const { tenant, auth } = requireTenant(req);
+        const ctx = enforcePermission(req, reply, 'alerts:manage');
+        if (!ctx) return;
+        const { tenant, auth } = ctx;
         const parsed = alertChannelCreateSchema.safeParse(req.body);
         if (!parsed.success) {
           return reply.code(400).send({
@@ -974,7 +1539,9 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
       });
 
       api.delete('/alerts/:id', async (req, reply) => {
-        const { tenant, auth } = requireTenant(req);
+        const ctx = enforcePermission(req, reply, 'alerts:manage');
+        if (!ctx) return;
+        const { tenant, auth } = ctx;
         const { id } = req.params as { id: string };
         if (!safeIdSchema.safeParse(id).success) {
           return reply.code(400).send({ error: 'validation_error', message: 'Invalid alert channel ID' });
@@ -993,7 +1560,9 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
       });
 
       api.post('/alerts/:id/test', async (req, reply) => {
-        const { tenant } = requireTenant(req);
+        const ctx = enforcePermission(req, reply, 'alerts:manage');
+        if (!ctx) return;
+        const { tenant } = ctx;
         const { id } = req.params as { id: string };
         if (!safeIdSchema.safeParse(id).success) {
           return reply.code(400).send({ error: 'validation_error', message: 'Invalid alert channel ID' });
@@ -1019,7 +1588,9 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
 
       // ── SOC 2 / ISO 27001 Verification PDF ───────────────────────────────
       api.get('/compliance/soc2-pdf', async (req, reply) => {
-        const { tenant, auth } = requireTenant(req);
+        const ctx = enforcePermission(req, reply, 'compliance:export');
+        if (!ctx) return;
+        const { tenant, auth } = ctx;
         const [storage, schedule, runs, restores] = await Promise.all([
           repository.getStorageConnection(tenant.id),
           repository.getSchedule(tenant.id),

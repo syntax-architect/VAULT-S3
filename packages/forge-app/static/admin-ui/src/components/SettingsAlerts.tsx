@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import { Bell, Check, Clock, Send, Trash2 } from 'lucide-react';
 import type {
   AlertChannelDto,
@@ -6,7 +7,7 @@ import type {
   BackupScheduleDto,
   CreateAlertChannelPayload,
 } from '../types';
-import { FadeRise, SectionHeader } from './MotionPrimitives';
+import { FadeRise, SectionHeader, VAULT_EASE } from './MotionPrimitives';
 
 interface SettingsAlertsProps {
   schedule: BackupScheduleDto | null;
@@ -20,8 +21,8 @@ interface SettingsAlertsProps {
 const PRESETS = [
   { label: 'Every 6h', cron: '0 */6 * * *' },
   { label: 'Every 12h', cron: '0 */12 * * *' },
-  { label: 'Daily 02:00 UTC', cron: '0 2 * * *' },
-  { label: 'Weekly Sun 02:00', cron: '0 2 * * 0' },
+  { label: 'Daily 02:00', cron: '0 2 * * *' },
+  { label: 'Weekly Sun', cron: '0 2 * * 0' },
 ];
 
 const TIMEZONES = [
@@ -53,6 +54,7 @@ export const SettingsAlerts: React.FC<SettingsAlertsProps> = ({
   );
   const [projectsText, setProjectsText] = useState((schedule?.projectFilter ?? []).join(', '));
   const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
 
   const [channelType, setChannelType] = useState<AlertChannelType>('slack');
   const [label, setLabel] = useState('');
@@ -73,12 +75,15 @@ export const SettingsAlerts: React.FC<SettingsAlertsProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    setSavedNotice(false);
     try {
       const parsedProjects = projectsText
         .split(',')
         .map((p) => p.trim().toUpperCase())
         .filter(Boolean);
       await onSaveSchedule({ ...form, projectFilter: parsedProjects });
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 2200);
     } finally {
       setSaving(false);
     }
@@ -143,15 +148,22 @@ export const SettingsAlerts: React.FC<SettingsAlertsProps> = ({
           <div className="card-pad stack">
             <div className="field">
               <span className="field-label">Cadence preset</span>
-              <div className="chip-row">
+              <div className="tab-bar" role="tablist" aria-label="Schedule cadence presets">
                 {PRESETS.map((p) => (
                   <button
                     key={p.cron}
                     type="button"
-                    className={`chip-btn ${form.cronExpression === p.cron ? 'active' : ''}`}
+                    className={`tab-btn ${form.cronExpression === p.cron ? 'active' : ''}`}
                     onClick={() => setForm({ ...form, cronExpression: p.cron })}
                   >
-                    {p.label}
+                    {form.cronExpression === p.cron && (
+                      <motion.span
+                        layoutId="schedule-preset-pill"
+                        className="tab-btn-bg"
+                        transition={{ duration: 0.22, ease: VAULT_EASE }}
+                      />
+                    )}
+                    <span className="tab-btn-label">{p.label}</span>
                   </button>
                 ))}
               </div>
@@ -218,7 +230,7 @@ export const SettingsAlerts: React.FC<SettingsAlertsProps> = ({
                   }
                 />
                 <span className="field-hint">
-                  Fires a high-priority alert if issue or attachment counts drop more than this % vs. the prior full run.
+                  Alerts immediately if issue or attachment counts drop more than this % vs. prior full run.
                 </span>
               </div>
             </div>
@@ -234,8 +246,14 @@ export const SettingsAlerts: React.FC<SettingsAlertsProps> = ({
               </span>
             </label>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button type="submit" className="btn btn-primary" disabled={saving}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              {savedNotice && (
+                <span className="badge badge-accent">
+                  <Check size={12} strokeWidth={2} />
+                  Saved
+                </span>
+              )}
+              <button type="submit" className="btn btn-primary btn-touch" disabled={saving}>
                 <Check size={14} strokeWidth={1.8} />
                 {saving ? 'Saving…' : 'Save schedule'}
               </button>
@@ -244,7 +262,7 @@ export const SettingsAlerts: React.FC<SettingsAlertsProps> = ({
         </form>
       </FadeRise>
 
-      <FadeRise delay={0.06} className="card">
+      <FadeRise delay={0.05} className="card">
         <div className="card-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Bell size={16} strokeWidth={1.5} style={{ color: 'var(--text-muted)' }} />
@@ -255,7 +273,8 @@ export const SettingsAlerts: React.FC<SettingsAlertsProps> = ({
           </div>
         </div>
 
-        <div className="table-wrap">
+        {/* Desktop Table */}
+        <div className="desktop-table-only table-wrap">
           <table className="data-table">
             <thead>
               <tr>
@@ -316,6 +335,55 @@ export const SettingsAlerts: React.FC<SettingsAlertsProps> = ({
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Mobile Alert Cards */}
+        <div className="mobile-cards-only">
+          {alerts.length === 0 ? (
+            <div className="empty-state">No alert channels configured yet.</div>
+          ) : (
+            alerts.map((ch) => (
+              <div key={ch.id} className="mobile-record-card">
+                <div className="mobile-record-top">
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{ch.label}</span>
+                      <span className="badge badge-neutral" style={{ textTransform: 'capitalize' }}>
+                        {ch.channelType}
+                      </span>
+                    </div>
+                    <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
+                      {ch.targetPreview}
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                  {ch.notifyOnAnomaly && <span className="badge badge-danger">Anomaly</span>}
+                  {ch.notifyOnFailure && <span className="badge badge-warning">Failure</span>}
+                  {ch.notifyOnSuccess && <span className="badge badge-accent">Success</span>}
+                </div>
+                <div className="mobile-record-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-touch"
+                    disabled={testingId === ch.id}
+                    onClick={() => handleTest(ch.id)}
+                  >
+                    <Send size={13} strokeWidth={1.6} />
+                    {testingId === ch.id ? 'Sending…' : 'Test alert'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-touch"
+                    onClick={() => onDeleteAlert(ch.id)}
+                  >
+                    <Trash2 size={13} strokeWidth={1.6} />
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
         </div>
 
         <form
@@ -414,7 +482,7 @@ export const SettingsAlerts: React.FC<SettingsAlertsProps> = ({
                 <span>Success</span>
               </label>
             </div>
-            <button type="submit" className="btn btn-primary btn-sm" disabled={addingAlert}>
+            <button type="submit" className="btn btn-primary btn-touch" disabled={addingAlert}>
               {addingAlert ? 'Adding…' : 'Add channel'}
             </button>
           </div>

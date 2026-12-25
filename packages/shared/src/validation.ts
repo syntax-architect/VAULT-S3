@@ -1,5 +1,43 @@
 import { z } from 'zod';
 
+export const authProviderSchema = z.enum(['clerk', 'forge_fit']);
+export const orgRoleSchema = z.enum(['owner', 'admin', 'operator', 'viewer']);
+export const memberStatusSchema = z.enum(['active', 'invited', 'suspended']);
+export const sessionStatusSchema = z.enum(['active', 'revoked', 'expired']);
+
+export const clerkOrgIdSchema = z
+  .string()
+  .trim()
+  .min(4)
+  .max(128)
+  .regex(/^org_[A-Za-z0-9_-]{2,120}$/, 'Invalid Clerk organization ID');
+
+export const clerkUserIdSchema = z
+  .string()
+  .trim()
+  .min(4)
+  .max(128)
+  .regex(/^user_[A-Za-z0-9_-]{2,120}$/, 'Invalid Clerk user ID');
+
+export const memberRoleUpdateSchema = z
+  .object({
+    role: orgRoleSchema,
+  })
+  .strict();
+
+export const memberStatusUpdateSchema = z
+  .object({
+    status: z.enum(['active', 'suspended']),
+    reason: z.string().trim().min(1).max(240).optional(),
+  })
+  .strict();
+
+export const sessionRevokeSchema = z
+  .object({
+    reason: z.string().trim().min(1).max(240).optional(),
+  })
+  .strict();
+
 export const storageProviderSchema = z.enum(['aws_s3', 'cloudflare_r2', 'azure_blob']);
 export const planTierSchema = z.enum(['free', 'standard', 'annual', 'partner_nfr']);
 export const backupStatusSchema = z.enum(['queued', 'running', 'completed', 'partial', 'failed']);
@@ -27,7 +65,7 @@ export function sanitizeDownloadFilename(raw: string, fallback = 'download.bin')
   const cleaned = raw
     .replace(/[\x00-\x1F\x7F/\\:"*?<>|]/g, '-')
     .replace(/\.{2,}/g, '.')
-    .replace(/^-+|-+$/g, '')
+    .replace(/^[.-]+|-+$/g, '')
     .slice(0, 128);
   return cleaned.length > 0 ? cleaned : fallback;
 }
@@ -350,3 +388,6 @@ export type ManualBackupTriggerInput = z.infer<typeof manualBackupTriggerSchema>
 export type RestoreDryRunRequestInput = z.infer<typeof restoreDryRunRequestSchema>;
 export type RestoreExecuteRequestInput = z.infer<typeof restoreExecuteRequestSchema>;
 export type AlertChannelCreateInput = z.infer<typeof alertChannelCreateSchema>;
+export type MemberRoleUpdateInput = z.infer<typeof memberRoleUpdateSchema>;
+export type MemberStatusUpdateInput = z.infer<typeof memberStatusUpdateSchema>;
+export type SessionRevokeInput = z.infer<typeof sessionRevokeSchema>;

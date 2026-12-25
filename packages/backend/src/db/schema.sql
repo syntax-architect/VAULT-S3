@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS tenants (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   cloud_id TEXT UNIQUE NOT NULL CHECK (char_length(cloud_id) BETWEEN 1 AND 128),
   site_url TEXT NOT NULL CHECK (site_url LIKE 'https://%'),
+  clerk_org_id TEXT UNIQUE CHECK (clerk_org_id IS NULL OR clerk_org_id ~ '^org_[A-Za-z0-9_-]{2,120}$'),
   plan_tier TEXT NOT NULL DEFAULT 'free' CHECK (plan_tier IN ('free', 'standard', 'annual', 'partner_nfr')),
   licensed_users INT NOT NULL DEFAULT 10 CHECK (licensed_users BETWEEN 1 AND 100000),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -124,7 +125,10 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   actor_account_id TEXT NOT NULL,
   action TEXT NOT NULL, -- e.g. 'storage.connected', 'backup.triggered', 'restore.executed', 'alert.created'
-  resource_type TEXT NOT NULL CHECK (resource_type IN ('tenant', 'storage', 'schedule', 'backup', 'restore', 'alert', 'compliance')),
+  resource_type TEXT NOT NULL CHECK (resource_type IN (
+    'tenant', 'storage', 'schedule', 'backup', 'restore',
+    'alert', 'compliance', 'auth', 'member', 'session'
+  )),
   resource_id TEXT,
   metadata JSONB NOT NULL DEFAULT '{}', -- strictly non-PII summary metadata only
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -132,3 +136,51 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_tenant_created
   ON audit_logs (tenant_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS organization_members (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{2,120}$'),
+  email TEXT NOT NULL CHECK (char_length(email) BETWEEN 3 AND 254),
+  display_name TEXT NOT NULL CHECK (char_length(display_name) BETWEEN 1 AND 128),
+  role TEXT NOT NULL DEFAULT 'viewer' CHECK (role IN ('owner', 'admin', 'operator', 'viewer')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'invited', 'suspended')),
+  last_login_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, clerk_user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_members_tenant_role
+  ON organization_members (tenant_id, role, status);
+
+CREATE TABLE IF NOT EXISTS user_sessions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  member_id UUID REFERENCES organization_members(id) ON DELETE SET NULL,
+  actor_account_id TEXT NOT NULL CHECK (char_length(actor_account_id) BETWEEN 1 AND 128),
+  external_session_id TEXT NOT NULL UNIQUE CHECK (char_length(external_session_id) BETWEEN 4 AND 256),
+  auth_provider TEXT NOT NULL CHECK (auth_provider IN ('clerk', 'forge_fit')),
+  ip_hash TEXT CHECK (ip_hash IS NULL OR ip_hash ~ '^[a-f0-9]{64}$'),
+  user_agent_summary TEXT CHECK (user_agent_summary IS NULL OR char_length(user_agent_summary) <= 200),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked', 'expired')),
+  revoked_reason TEXT CHECK (revoked_reason IS NULL OR char_length(revoked_reason) <= 240),
+  revoked_by_member_id UUID REFERENCES organization_members(id) ON DELETE SET NULL,
+  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  revoked_at TIMESTAMPTZ,
+  CONSTRAINT chk_user_sessions_revoked_at CHECK (status <> 'revoked' OR revoked_at IS NOT NULL)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_sessions_tenant_status
+  ON user_sessions (tenant_id, status, last_seen_at DESC);
+
+CREATE TABLE IF NOT EXISTS webhook_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  provider TEXT NOT NULL CHECK (provider IN ('clerk')),
+  event_id TEXT NOT NULL CHECK (char_length(event_id) BETWEEN 1 AND 256),
+  event_type TEXT NOT NULL CHECK (char_length(event_type) BETWEEN 1 AND 128),
+  processed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (provider, event_id)
+);

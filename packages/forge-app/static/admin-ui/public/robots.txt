@@ -1,0 +1,8 @@
+# VaultS3 robots.txt
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /healthz
+Disallow: /readyz
+
+Sitemap: https://vaults3.app/sitemap.xml

@@ -448,14 +448,14 @@ describe('runBackup (2026 two-stage crawler + SHA-256 attachment dedup)', () => 
                     filename: 'spec-v1.pdf',
                     size: fileBytes.byteLength,
                     mimeType: 'application/pdf',
-                    content: 'https://presigned.example/secret?sig=do-not-log',
+                    content: 'https://example.atlassian.net/rest/api/3/attachment/content/secret?sig=do-not-log',
                   },
                   {
                     id: 'att-2', // different ID, identical bytes!
                     filename: 'spec-copy.pdf',
                     size: fileBytes.byteLength,
                     mimeType: 'application/pdf',
-                    content: 'https://presigned.example/secret2?sig=do-not-log',
+                    content: 'https://example.atlassian.net/rest/api/3/attachment/content/secret2?sig=do-not-log',
                   },
                 ],
               },
@@ -463,7 +463,7 @@ describe('runBackup (2026 two-stage crawler + SHA-256 attachment dedup)', () => 
           ],
         });
       }
-      if (url.startsWith('https://presigned.example/')) {
+      if (url.startsWith('https://example.atlassian.net/rest/api/3/attachment/content/secret')) {
         downloadCalls += 1;
         return makeResponse(undefined, { rawBuffer: fileBytes });
       }
@@ -609,7 +609,7 @@ describe('Restore Engine (Dry-Run Diff + 7-Pass Topological Restore)', () => {
             filename: 'oauth-flow.png',
             size: attachmentBytes.byteLength,
             mimeType: 'image/png',
-            content: 'https://jira.example/att-99',
+            content: 'https://example.atlassian.net/rest/api/3/attachment/content/att-99',
           },
         ],
       },
@@ -650,7 +650,7 @@ describe('Restore Engine (Dry-Run Diff + 7-Pass Topological Restore)', () => {
       if (rec.path === '/rest/api/3/search/approximate-count') return makeResponse({ count: 3 });
       if (rec.path === '/rest/api/3/search/jql') return makeResponse({ issues: [{ id: '10' }, { id: '11' }, { id: '12' }], isLast: true });
       if (rec.path === '/rest/api/3/issue/bulkfetch') return makeResponse({ issues: [epic, story, subtask] });
-      if (url === 'https://jira.example/att-99') return makeResponse(undefined, { rawBuffer: attachmentBytes });
+      if (url === 'https://example.atlassian.net/rest/api/3/attachment/content/att-99') return makeResponse(undefined, { rawBuffer: attachmentBytes });
       throw new Error(`Unexpected backup request: ${rec.path}`);
     };
 
@@ -1054,7 +1054,7 @@ describe('VaultS3 v3 Reliability & Throughput Pass', () => {
                     filename: `dup-${id}.bin`,
                     size: sharedBytes.byteLength,
                     mimeType: 'application/octet-stream',
-                    content: `https://files.example/blob/${id}`,
+                    content: `https://example.atlassian.net/rest/api/3/attachment/content/${id}`,
                   },
                 ],
               },
@@ -1062,7 +1062,7 @@ describe('VaultS3 v3 Reliability & Throughput Pass', () => {
           ),
         });
       }
-      if (url.startsWith('https://files.example/blob/')) {
+      if (url.startsWith('https://example.atlassian.net/rest/api/3/attachment/content/')) {
         // Tiny async stagger so concurrent workers race into single-flight upload
         await new Promise((r) => setTimeout(r, 5));
         return makeResponse(undefined, { rawBuffer: sharedBytes });
@@ -1128,14 +1128,14 @@ describe('VaultS3 v3 Reliability & Throughput Pass', () => {
                     filename: 'secret-customer-file.pdf',
                     size: 123,
                     mimeType: 'application/pdf',
-                    content: 'https://files.example/missing?sig=SECRET_SIG',
+                    content: 'https://example.atlassian.net/rest/api/3/attachment/content/missing?sig=SECRET_SIG',
                   },
                   {
                     id: 'att-good',
                     filename: 'ok.txt',
                     size: goodBytes.byteLength,
                     mimeType: 'text/plain',
-                    content: 'https://files.example/good',
+                    content: 'https://example.atlassian.net/rest/api/3/attachment/content/good',
                   },
                 ],
               },
@@ -1143,10 +1143,10 @@ describe('VaultS3 v3 Reliability & Throughput Pass', () => {
           ],
         });
       }
-      if (url.startsWith('https://files.example/missing')) {
+      if (url.startsWith('https://example.atlassian.net/rest/api/3/attachment/content/missing')) {
         return makeResponse({ errorMessages: ['Not found'] }, { status: 404 });
       }
-      if (url.startsWith('https://files.example/good')) {
+      if (url.startsWith('https://example.atlassian.net/rest/api/3/attachment/content/good')) {
         return makeResponse(undefined, { rawBuffer: goodBytes });
       }
       throw new Error(`Unexpected request: ${rec.method} ${rec.path}`);

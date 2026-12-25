@@ -1,0 +1,31 @@
+{
+  "name": "VaultS3 — Zero-Custody Jira Cloud Backup",
+  "short_name": "VaultS3",
+  "description": "BYO-S3 backup, SHA-256 deduplication, and dry-run granular restore for Jira Cloud.",
+  "start_url": "./#/console",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0C0D10",
+  "theme_color": "#0C0D10",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

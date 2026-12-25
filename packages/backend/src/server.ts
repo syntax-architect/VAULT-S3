@@ -9,6 +9,7 @@ import {
   type TenantRepository
 } from './db/repository.js';
 import { FitVerifier } from './auth/fit-verifier.js';
+import { ClerkVerifier } from './auth/clerk-verifier.js';
 import { AlertDispatcher, type EmailSender } from './services/alerts.js';
 import { SnapshotBrowserService } from './services/snapshot-browser.js';
 import { SnapshotIntegrityVerifier } from './services/snapshot-integrity.js';
@@ -27,6 +28,7 @@ export interface BuildServerDeps {
   config?: AppConfig;
   repository?: TenantRepository;
   fitVerifier?: FitVerifier;
+  clerkVerifier?: ClerkVerifier | null;
   jobQueue?: VaultS3JobQueue;
   alertDispatcher?: AlertDispatcher;
   snapshotBrowser?: SnapshotBrowserService;
@@ -64,6 +66,19 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
       expectedAppId: config.forgeAppId,
       ...(config.forgeIssuer ? { expectedIssuer: config.forgeIssuer } : {})
     });
+
+  const clerkVerifier: ClerkVerifier | null =
+    deps.clerkVerifier !== undefined
+      ? deps.clerkVerifier
+      : config.clerkJwksUrl
+        ? new ClerkVerifier({
+            jwksUrl: config.clerkJwksUrl,
+            ...(config.clerkIssuer ? { expectedIssuer: config.clerkIssuer } : {}),
+            ...(config.clerkAuthorizedParties.length > 0
+              ? { authorizedParties: config.clerkAuthorizedParties }
+              : {})
+          })
+        : null;
 
   const alertDispatcher =
     deps.alertDispatcher ??
@@ -205,7 +220,19 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     origin: corsOrigin,
     credentials: corsOrigin !== false,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['authorization', 'content-type', 'x-request-id', 'x-forge-cloud-id', 'x-forge-account-id', 'x-forge-site-url', 'x-vaults3-trigger'],
+    allowedHeaders: [
+      'authorization',
+      'content-type',
+      'x-request-id',
+      'x-auth-provider',
+      'x-forge-cloud-id',
+      'x-forge-account-id',
+      'x-forge-site-url',
+      'x-vaults3-trigger',
+      'svix-id',
+      'svix-timestamp',
+      'svix-signature'
+    ],
     exposedHeaders: ['x-request-id', 'retry-after', 'x-ratelimit-limit', 'x-ratelimit-remaining']
   });
 
@@ -213,6 +240,7 @@ export async function buildServer(deps: BuildServerDeps = {}): Promise<FastifyIn
     config,
     repository,
     fitVerifier,
+    clerkVerifier,
     jobQueue,
     alertDispatcher,
     snapshotBrowser,

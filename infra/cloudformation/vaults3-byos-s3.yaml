@@ -26,6 +26,8 @@ Conditions:
 Resources:
   JiraBackupBucket:
     Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       BucketName: !Ref BucketName
       BucketEncryption:
@@ -39,8 +41,15 @@ Resources:
         BlockPublicPolicy: true
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
       LifecycleConfiguration:
         Rules:
+          - Id: AbortIncompleteMultipartUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
           - Id: ArchiveOldSnapshots
             Status: Enabled
             Transitions:
@@ -52,6 +61,24 @@ Resources:
               - HasRetentionLimit
               - NoncurrentDays: !Ref RetentionDays
               - !Ref AWS::NoValue
+
+  JiraBackupBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref JiraBackupBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnforceTLSOnly
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt JiraBackupBucket.Arn
+              - !Sub '${JiraBackupBucket.Arn}/*'
+            Condition:
+              Bool:
+                'aws:SecureTransport': 'false'
 
   VaultS3BackupRole:
     Type: AWS::IAM::Role

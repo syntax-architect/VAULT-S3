@@ -11,12 +11,16 @@
 
 import type {
   AlertChannelDto,
+  AuthMeDto,
   BackupRunDto,
   BackupScheduleDto,
   ConnectStoragePayload,
   CreateAlertChannelPayload,
   DryRunDiffReport,
+  MemberStatus,
   OnboardingLinksDto,
+  OrgMemberDto,
+  OrgRole,
   OverviewDto,
   RestoreExecutePayload,
   RestoreExecutionResult,
@@ -26,6 +30,7 @@ import type {
   SnapshotManifestDto,
   StorageConnectionDto,
   StorageVerificationResult,
+  UserSessionDto,
 } from '../types';
 
 export type ApiMode = 'forge' | 'http' | 'demo';
@@ -34,10 +39,38 @@ type ForgeInvokeFn = <T = unknown>(functionKey: string, payload?: Record<string,
 
 interface BridgeWindow {
   __forgeInvoke?: ForgeInvokeFn;
+  __vaults3GetAuthToken?: () => Promise<string | null>;
+  Clerk?: {
+    session?: {
+      getToken?: (options?: { template?: string }) => Promise<string | null>;
+    } | null;
+    signOut?: () => Promise<void>;
+  };
   AP?: unknown;
 }
 
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, '') ?? '';
+
+async function getClerkAuthHeaders(): Promise<Record<string, string>> {
+  const w = window as unknown as BridgeWindow;
+  try {
+    const token =
+      typeof w.__vaults3GetAuthToken === 'function'
+        ? await w.__vaults3GetAuthToken()
+        : typeof w.Clerk?.session?.getToken === 'function'
+          ? await w.Clerk.session.getToken()
+          : null;
+    if (token && token.trim().length > 0) {
+      return {
+        authorization: `Bearer ${token.trim()}`,
+        'x-auth-provider': 'clerk',
+      };
+    }
+  } catch {
+    // Fail-closed: backend will reject unauthenticated requests with 401
+  }
+  return {};
+}
 
 function getForgeInvoke(): ForgeInvokeFn | null {
   const w = window as unknown as BridgeWindow;
@@ -53,11 +86,30 @@ export function detectApiMode(): ApiMode {
   return 'demo';
 }
 
+const HTTP_TIMEOUT_MS = 20_000;
+
+async function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS);
+  try {
+    return await fetch(url, {
+      ...init,
+      credentials: 'same-origin',
+      referrerPolicy: 'no-referrer',
+      signal: init?.signal ?? controller.signal,
+    });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 async function httpJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const authHeaders = await getClerkAuthHeaders();
+  const res = await fetchWithTimeout(`${API_BASE}${path}`, {
     ...init,
     headers: {
       'content-type': 'application/json',
+      ...authHeaders,
       ...(init?.headers ?? {}),
     },
   });
@@ -1367,7 +1419,10 @@ export const api = {
       return;
     }
     if (API_BASE) {
-      const res = await fetch(`${API_BASE}/api/v1/compliance/soc2-pdf`);
+      const authHeaders = await getClerkAuthHeaders();
+      const res = await fetchWithTimeout(`${API_BASE}/api/v1/compliance/soc2-pdf`, {
+        headers: authHeaders,
+      });
       if (!res.ok) throw new Error(`Failed to download SOC 2 PDF (${res.status})`);
       const blob = await res.blob();
       triggerBlobDownload(blob, `vaults3-soc2-verification-${new Date().toISOString().slice(0, 10)}.pdf`);
@@ -1391,13 +1446,210 @@ export const api = {
     ]);
     triggerBlobDownload(pdf, `vaults3-soc2-verification-${new Date().toISOString().slice(0, 10)}.pdf`);
   },
+
+  async getMe(): Promise<AuthMeDto> {
+    if (API_BASE && !getForgeInvoke()) {
+      return httpJson<AuthMeDto>('/api/v1/auth/me');
+    }
+    return {
+      authProvider: getForgeInvoke() ? 'forge_fit' : 'clerk',
+      role: 'owner',
+      permissions: ['overview:read', 'members:read', 'members:manage', 'members:manage_owners', 'sessions:org_manage'],
+      user: {
+        accountId: 'user_demo_owner',
+        clerkUserId: 'user_demo_owner',
+        email: 'hannah@acme.io',
+        displayName: 'Hannah Brooks',
+        memberId: 'mem_owner_1',
+        status: 'active',
+      },
+      tenant: {
+        id: 'ten_acme_prod',
+        cloudId: '8a42d10e-7b9c-4f21-a3d5-c9b2e1f0471a',
+        clerkOrgId: 'org_acme_demo',
+        siteUrl: 'https://acme-engineering.atlassian.net',
+        planTier: 'standard',
+        licensedUsers: 84,
+      },
+      session: demoSessions[0] ?? null,
+    };
+  },
+
+  async listMembers(): Promise<OrgMemberDto[]> {
+    if (API_BASE && !getForgeInvoke()) {
+      const res = await httpJson<{ members: OrgMemberDto[] }>('/api/v1/admin/members');
+      return res.members;
+    }
+    return demoMembers.map((m) => ({ ...m }));
+  },
+
+  async updateMemberRole(memberId: string, role: OrgRole): Promise<OrgMemberDto> {
+    if (API_BASE && !getForgeInvoke()) {
+      const res = await httpJson<{ member: OrgMemberDto }>(`/api/v1/admin/members/${encodeURIComponent(memberId)}/role`, {
+        method: 'PATCH',
+        body: JSON.stringify({ role }),
+      });
+      return res.member;
+    }
+    demoMembers = demoMembers.map((m) => (m.id === memberId ? { ...m, role, updatedAt: new Date().toISOString() } : m));
+    return { ...demoMembers.find((m) => m.id === memberId)! };
+  },
+
+  async updateMemberStatus(memberId: string, status: Extract<MemberStatus, 'active' | 'suspended'>): Promise<{ member: OrgMemberDto; sessionsRevoked: number }> {
+    if (API_BASE && !getForgeInvoke()) {
+      return httpJson(`/api/v1/admin/members/${encodeURIComponent(memberId)}/status`, {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      });
+    }
+    let sessionsRevoked = 0;
+    demoMembers = demoMembers.map((m) => (m.id === memberId ? { ...m, status, updatedAt: new Date().toISOString() } : m));
+    if (status === 'suspended') {
+      demoSessions = demoSessions.map((s) => {
+        if (s.memberId === memberId && s.status === 'active') {
+          sessionsRevoked += 1;
+          return { ...s, status: 'revoked', revokedReason: 'member_suspended', revokedAt: new Date().toISOString() };
+        }
+        return s;
+      });
+    }
+    return { member: { ...demoMembers.find((m) => m.id === memberId)! }, sessionsRevoked };
+  },
+
+  async listOrgSessions(): Promise<UserSessionDto[]> {
+    if (API_BASE && !getForgeInvoke()) {
+      const res = await httpJson<{ sessions: UserSessionDto[] }>('/api/v1/admin/sessions');
+      return res.sessions;
+    }
+    return demoSessions.map((s) => ({ ...s }));
+  },
+
+  async revokeOrgSession(sessionId: string): Promise<UserSessionDto> {
+    if (API_BASE && !getForgeInvoke()) {
+      const res = await httpJson<{ session: UserSessionDto }>(`/api/v1/admin/sessions/${encodeURIComponent(sessionId)}/revoke`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'revoked_by_admin' }),
+      });
+      return res.session;
+    }
+    demoSessions = demoSessions.map((s) =>
+      s.id === sessionId ? { ...s, status: 'revoked', revokedReason: 'revoked_by_admin', revokedAt: new Date().toISOString() } : s
+    );
+    return { ...demoSessions.find((s) => s.id === sessionId)! };
+  },
+
+  async revokeAllMemberSessions(memberId: string): Promise<{ memberId: string; revokedCount: number }> {
+    if (API_BASE && !getForgeInvoke()) {
+      return httpJson(`/api/v1/admin/members/${encodeURIComponent(memberId)}/revoke-all-sessions`, {
+        method: 'POST',
+        body: '{}',
+      });
+    }
+    let revokedCount = 0;
+    demoSessions = demoSessions.map((s) => {
+      if (s.memberId === memberId && s.status === 'active') {
+        revokedCount += 1;
+        return { ...s, status: 'revoked', revokedReason: 'revoked_all_by_admin', revokedAt: new Date().toISOString() };
+      }
+      return s;
+    });
+    return { memberId, revokedCount };
+  },
+
+  async logout(): Promise<void> {
+    if (API_BASE && !getForgeInvoke()) {
+      await httpJson('/api/v1/auth/logout', { method: 'POST', body: '{}' });
+    }
+    const w = window as unknown as BridgeWindow;
+    if (typeof w.Clerk?.signOut === 'function') {
+      await w.Clerk.signOut();
+    }
+  },
 };
+
+let demoMembers: OrgMemberDto[] = [
+  {
+    id: 'mem_owner_1',
+    tenantId: 'ten_acme_prod',
+    clerkUserId: 'user_demo_owner',
+    email: 'hannah@acme.io',
+    displayName: 'Hannah Brooks',
+    role: 'owner',
+    status: 'active',
+    lastLoginAt: makeDaysAgoIso(0, 8, 12),
+    createdAt: makeDaysAgoIso(45, 9, 0),
+    updatedAt: makeDaysAgoIso(0, 8, 12),
+  },
+  {
+    id: 'mem_admin_2',
+    tenantId: 'ten_acme_prod',
+    clerkUserId: 'user_demo_admin',
+    email: 'sofia@acme.io',
+    displayName: 'Sofia Martinez',
+    role: 'admin',
+    status: 'active',
+    lastLoginAt: makeDaysAgoIso(0, 6, 40),
+    createdAt: makeDaysAgoIso(32, 11, 0),
+    updatedAt: makeDaysAgoIso(2, 14, 0),
+  },
+  {
+    id: 'mem_op_3',
+    tenantId: 'ten_acme_prod',
+    clerkUserId: 'user_demo_operator',
+    email: 'daniel@acme.io',
+    displayName: 'Daniel Park',
+    role: 'operator',
+    status: 'active',
+    lastLoginAt: makeDaysAgoIso(1, 15, 22),
+    createdAt: makeDaysAgoIso(20, 10, 0),
+    updatedAt: makeDaysAgoIso(1, 15, 22),
+  },
+];
+
+let demoSessions: UserSessionDto[] = [
+  {
+    id: 'ses_demo_1',
+    tenantId: 'ten_acme_prod',
+    memberId: 'mem_owner_1',
+    memberEmail: 'hannah@acme.io',
+    memberDisplayName: 'Hannah Brooks',
+    actorAccountId: 'user_demo_owner',
+    authProvider: 'clerk',
+    userAgentSummary: 'Chrome 132 / macOS 15',
+    status: 'active',
+    isCurrent: true,
+    lastSeenAt: makeDaysAgoIso(0, 8, 12),
+    expiresAt: makeDaysAgoIso(-1, 8, 12),
+    createdAt: makeDaysAgoIso(0, 6, 0),
+  },
+  {
+    id: 'ses_demo_2',
+    tenantId: 'ten_acme_prod',
+    memberId: 'mem_admin_2',
+    memberEmail: 'sofia@acme.io',
+    memberDisplayName: 'Sofia Martinez',
+    actorAccountId: 'user_demo_admin',
+    authProvider: 'clerk',
+    userAgentSummary: 'Firefox 133 / Windows 11',
+    status: 'active',
+    isCurrent: false,
+    lastSeenAt: makeDaysAgoIso(0, 6, 40),
+    expiresAt: makeDaysAgoIso(-1, 6, 40),
+    createdAt: makeDaysAgoIso(1, 14, 15),
+  },
+];
+
+function sanitizeFilename(raw: string): string {
+  const cleaned = raw.replace(/[^A-Za-z0-9._-]/g, '-').replace(/\.{2,}/g, '.').slice(0, 128);
+  return cleaned.length > 0 ? cleaned : 'vaults3-download.pdf';
+}
 
 function triggerBlobDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = filename;
+  a.download = sanitizeFilename(filename);
+  a.rel = 'noopener noreferrer';
   document.body.appendChild(a);
   a.click();
   a.remove();

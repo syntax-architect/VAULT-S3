@@ -89,11 +89,19 @@ function toJsonlGzip(records: unknown[]): Buffer {
   return gzipSync(Buffer.from(lines, 'utf8'));
 }
 
+const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024; // 100 MB safety cap per buffered attachment
+
 async function readStreamWithSha256(stream: Readable): Promise<{ buffer: Buffer; sha256: string }> {
   const hash = createHash('sha256');
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
   for await (const chunk of stream) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    totalBytes += buf.byteLength;
+    if (totalBytes > MAX_ATTACHMENT_BYTES) {
+      stream.destroy(new Error(`Attachment exceeds maximum allowed size (${MAX_ATTACHMENT_BYTES} bytes)`));
+      throw new Error(`Attachment exceeds maximum allowed size (${MAX_ATTACHMENT_BYTES} bytes)`);
+    }
     hash.update(buf);
     chunks.push(buf);
   }

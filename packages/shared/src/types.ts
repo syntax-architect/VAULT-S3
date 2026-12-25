@@ -14,14 +14,96 @@ export type RestoreJobStatus = 'queued' | 'running' | 'awaiting_confirmation' | 
 
 export type AlertChannelType = 'slack' | 'teams' | 'email' | 'webhook';
 
+export type AuthProvider = 'clerk' | 'forge_fit';
+
+export type OrgRole = 'owner' | 'admin' | 'operator' | 'viewer';
+
+export type MemberStatus = 'active' | 'invited' | 'suspended';
+
+export type SessionStatus = 'active' | 'revoked' | 'expired';
+
+export type Permission =
+  | 'overview:read'
+  | 'runs:read'
+  | 'runs:trigger'
+  | 'snapshots:read'
+  | 'snapshots:verify'
+  | 'storage:read'
+  | 'storage:manage'
+  | 'storage:verify'
+  | 'schedules:read'
+  | 'schedules:manage'
+  | 'restores:read'
+  | 'restores:dry_run'
+  | 'restores:execute'
+  | 'alerts:read'
+  | 'alerts:manage'
+  | 'compliance:export'
+  | 'audit:read'
+  | 'sessions:own_manage'
+  | 'members:read'
+  | 'members:manage'
+  | 'members:manage_owners'
+  | 'sessions:org_manage';
+
 export interface Tenant {
   id: string;
   cloudId: string;
   siteUrl: string;
+  clerkOrgId?: string | null;
   planTier: PlanTier;
   licensedUsers: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface OrganizationMember {
+  id: string;
+  tenantId: string;
+  clerkUserId: string;
+  email: string;
+  displayName: string;
+  role: OrgRole;
+  status: MemberStatus;
+  lastLoginAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserSession {
+  id: string;
+  tenantId: string;
+  memberId?: string | null;
+  actorAccountId: string;
+  externalSessionId: string;
+  authProvider: AuthProvider;
+  ipHash?: string | null;
+  userAgentSummary?: string | null;
+  status: SessionStatus;
+  revokedReason?: string | null;
+  revokedByMemberId?: string | null;
+  lastSeenAt: string;
+  expiresAt?: string | null;
+  createdAt: string;
+  revokedAt?: string | null;
+}
+
+export interface UserSessionPublic {
+  id: string;
+  tenantId: string;
+  memberId?: string | null;
+  memberEmail?: string | null;
+  memberDisplayName?: string | null;
+  actorAccountId: string;
+  authProvider: AuthProvider;
+  userAgentSummary?: string | null;
+  status: SessionStatus;
+  revokedReason?: string | null;
+  isCurrent: boolean;
+  lastSeenAt: string;
+  expiresAt?: string | null;
+  createdAt: string;
+  revokedAt?: string | null;
 }
 
 export interface StorageVerificationResult {
@@ -261,7 +343,17 @@ export interface AuditLogEntry {
   tenantId: string;
   actorAccountId: string;
   action: string;
-  resourceType: 'tenant' | 'storage' | 'schedule' | 'backup' | 'restore' | 'alert' | 'compliance';
+  resourceType:
+    | 'tenant'
+    | 'storage'
+    | 'schedule'
+    | 'backup'
+    | 'restore'
+    | 'alert'
+    | 'compliance'
+    | 'auth'
+    | 'member'
+    | 'session';
   resourceId?: string | null;
   details?: Record<string, string | number | boolean | null>;
   createdAt: string;

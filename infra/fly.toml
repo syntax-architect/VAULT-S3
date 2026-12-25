@@ -1,6 +1,11 @@
 # Fly.io deployment configuration for VaultS3 Forge Remote API & Worker
 app = "vaults3-api"
 primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = 15
+
+[deploy]
+  strategy = "rolling"
 
 [build]
   dockerfile = "Dockerfile.backend"
@@ -25,7 +30,7 @@ primary_region = "iad"
     interval = "30s"
     method = "GET"
     timeout = "5s"
-    path = "/healthz"
+    path = "/readyz"
 
 [[vm]]
   size = "shared-cpu-2x"

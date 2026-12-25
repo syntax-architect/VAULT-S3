@@ -1,3 +1,4 @@
+import { lookup } from 'node:dns/promises';
 import net from 'node:net';
 import { decryptSecret, type AlertChannel, type AlertEvent } from '@vaults3/shared';
 
@@ -27,34 +28,80 @@ function isPrivateIpv4(ip: string): boolean {
   if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n) || n < 0 || n > 255)) {
     return true;
   }
-  const [a, b] = parts;
-  if (a === 0 || a === 10 || a === 127) return true;
+  const [a, b, c] = parts;
+  if (a === 0 || a === 10 || a === 127) return true; // Current network, RFC1918, loopback
   if (a === 169 && b === 254) return true; // Cloud metadata / link-local
-  if (a === 172 && b !== undefined && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
+  if (a === 172 && b !== undefined && b >= 16 && b <= 31) return true; // RFC1918
+  if (a === 192 && b === 168) return true; // RFC1918
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // IETF protocol / TEST-NET-1
+  if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking
+  if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
   if (a === 100 && b !== undefined && b >= 64 && b <= 127) return true; // Carrier-grade NAT
+  if (a !== undefined && a >= 224) return true; // Multicast & reserved
   return false;
 }
 
 function isPrivateIpv6(ip: string): boolean {
   const normalized = ip.toLowerCase();
   if (normalized === '::1' || normalized === '::') return true;
-  if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true; // ULA
-  if (normalized.startsWith('fe80:')) return true; // Link-local
+  if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true; // ULA (fc00::/7)
+  if (/^fe[89ab][0-9a-f]:/.test(normalized)) return true; // Link-local (fe80::/10)
+  if (normalized.startsWith('ff')) return true; // Multicast (ff00::/8)
+  if (normalized.startsWith('2001:db8:')) return true; // Documentation
+  if (normalized.startsWith('64:ff9b:')) return true; // NAT64
   const mappedPrefix = '::ffff:';
   if (normalized.startsWith(mappedPrefix)) {
-    const v4 = normalized.slice(mappedPrefix.length);
-    if (net.isIPv4(v4)) {
+    const rest = normalized.slice(mappedPrefix.length);
+    if (net.isIPv4(rest)) {
+      return isPrivateIpv4(rest);
+    }
+    const hexMatch = rest.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (hexMatch) {
+      const hi = Number.parseInt(hexMatch[1]!, 16);
+      const lo = Number.parseInt(hexMatch[2]!, 16);
+      const v4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
       return isPrivateIpv4(v4);
     }
+    return true;
   }
   return false;
 }
 
+function isBlockedIpAddress(ip: string): boolean {
+  const ver = net.isIP(ip);
+  if (ver === 4) return isPrivateIpv4(ip);
+  if (ver === 6) return isPrivateIpv6(ip);
+  return true;
+}
+
+/**
+ * Resolves a webhook hostname via DNS and verifies every returned IP address is public.
+ * Mitigates DNS-based SSRF attacks where an attacker domain points to 169.254.169.254 or 127.0.0.1.
+ */
+export async function assertWebhookTargetPublicDns(hostname: string): Promise<void> {
+  const cleaned = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (net.isIP(cleaned) !== 0) {
+    if (isBlockedIpAddress(cleaned)) {
+      throw new Error('Webhook target IP address is blocked by SSRF policy');
+    }
+    return;
+  }
+  const records = await lookup(cleaned, { all: true, verbatim: true });
+  if (!records || records.length === 0) {
+    throw new Error('Webhook target hostname could not be resolved');
+  }
+  for (const rec of records) {
+    if (isBlockedIpAddress(rec.address)) {
+      throw new Error('Webhook target resolves to a private or reserved IP address');
+    }
+  }
+}
+
 /**
  * Validates outbound webhook URLs against common SSRF vectors.
- * Blocks non-HTTP(S) schemes, localhost, link-local metadata endpoints (169.254.169.254),
- * and RFC1918/ULA private ranges unless explicitly allowed for local testing.
+ * Blocks non-HTTP(S) schemes, embedded credentials, localhost, link-local metadata endpoints
+ * (169.254.169.254), and RFC1918/ULA/reserved ranges unless explicitly allowed for local testing.
  */
 export function validateWebhookUrl(rawUrl: string, allowPrivateUrls = false): URL {
   let parsed: URL;
@@ -66,6 +113,10 @@ export function validateWebhookUrl(rawUrl: string, allowPrivateUrls = false): UR
 
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new Error(`Blocked disallowed webhook protocol: ${parsed.protocol}`);
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new Error('Webhook URLs must not contain embedded credentials');
   }
 
   if (allowPrivateUrls) {
@@ -84,6 +135,7 @@ export function validateWebhookUrl(rawUrl: string, allowPrivateUrls = false): UR
   if (
     hostname === 'localhost' ||
     hostname === 'metadata.google.internal' ||
+    hostname === 'metadata' ||
     PRIVATE_HOSTNAME_SUFFIXES.some((suffix) => hostname.endsWith(suffix))
   ) {
     throw new Error('Webhook target hostname is blocked by SSRF policy');
@@ -98,6 +150,10 @@ export function validateWebhookUrl(rawUrl: string, allowPrivateUrls = false): UR
   }
 
   return parsed;
+}
+
+function escapeSlackMrkdwn(input: string): string {
+  return input.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function shouldNotify(channel: AlertChannel, event: AlertEvent): boolean {
@@ -132,7 +188,7 @@ function formatSlackPayload(event: AlertEvent): Record<string, unknown> {
         type: 'section',
         text: {
           type: 'mrkdwn',
-          text: `${event.message}\n*Tenant:* ${event.tenantId}\n*Time:* ${event.occurredAt}`
+          text: `${escapeSlackMrkdwn(event.message)}\n*Tenant:* ${escapeSlackMrkdwn(event.tenantId)}\n*Time:* ${escapeSlackMrkdwn(event.occurredAt)}`
         }
       }
     ]
@@ -253,6 +309,10 @@ export class AlertDispatcher {
     let safeUrl: URL;
     try {
       safeUrl = validateWebhookUrl(target, this.allowPrivateUrls);
+      // Perform DNS-level SSRF verification when executing live outbound HTTP requests
+      if (!this.allowPrivateUrls && this.fetchImpl === globalThis.fetch) {
+        await assertWebhookTargetPublicDns(safeUrl.hostname);
+      }
     } catch (err) {
       return {
         channelId: channel.id,

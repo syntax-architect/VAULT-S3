@@ -10,8 +10,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build --workspace=@vaults3/shared && npm run build --workspace=@vaults3/backend && npm run build --workspace=@vaults3/forge-app",
+    "typecheck": "npm run typecheck --workspace=@vaults3/shared && npm run typecheck --workspace=@vaults3/backend && npm run typecheck --workspace=@vaults3/forge-app",
     "test": "npm run test --workspaces --if-present",
     "dev:backend": "npm run dev --workspace=@vaults3/backend",
     "dev:ui": "npm run dev --workspace=@vaults3/forge-app"

@@ -62,6 +62,22 @@ export function buildR2Endpoint(accountId: string): string {
   return `https://${cleaned}.r2.cloudflarestorage.com`;
 }
 
+function validateR2Endpoint(rawEndpoint: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawEndpoint.trim());
+  } catch {
+    throw new Error('Invalid Cloudflare R2 endpoint URL');
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    throw new Error('Cloudflare R2 endpoint must use HTTPS without embedded credentials');
+  }
+  if (!parsed.hostname.toLowerCase().endsWith('.r2.cloudflarestorage.com')) {
+    throw new Error('Cloudflare R2 endpoint must target *.r2.cloudflarestorage.com');
+  }
+  return parsed.origin;
+}
+
 export function parseR2Credentials(plaintextJson: string): CloudflareR2Credentials {
   let parsed: unknown;
   try {
@@ -134,7 +150,9 @@ export class CloudflareR2Adapter implements StorageAdapter {
 
     this.bucketName = options.bucketName.trim();
     this.prefix = normalizePrefix(options.prefix ?? 'vaults3-jira/');
-    this.endpoint = options.endpoint?.trim() || buildR2Endpoint(options.accountId);
+    this.endpoint = options.endpoint?.trim()
+      ? validateR2Endpoint(options.endpoint)
+      : buildR2Endpoint(options.accountId);
     this.uploadFactory = options.uploadFactory ?? defaultR2UploadFactory;
     this.retryOptions = options.retryOptions;
     this.headCache = createPositiveHeadCache(options.headCache);

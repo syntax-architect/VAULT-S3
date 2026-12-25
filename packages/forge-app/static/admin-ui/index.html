@@ -2,27 +2,214 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>VaultS3 — Zero-Custody Jira Cloud Backup &amp; Restore</title>
+    <meta
+      name="description"
+      content="Zero-custody BYO-S3 backup and granular restore for Jira Cloud. Stream snapshots directly to your AWS S3, Cloudflare R2, or Azure Blob bucket with STS AssumeRole, SHA-256 deduplication, anomaly alerts, and SOC 2 evidence PDFs."
+    />
+    <meta
+      name="keywords"
+      content="Jira Cloud backup, BYO-S3, Atlassian Forge, Jira restore, SOC 2 backup verification, zero custody backup, AWS S3, Cloudflare R2, Azure Blob"
+    />
+    <meta name="author" content="VaultS3" />
+    <meta name="application-name" content="VaultS3" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="X-Content-Type-Options" content="nosniff" />
+    <meta name="theme-color" content="#0C0D10" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="VaultS3" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+
+    <link rel="canonical" href="https://vaults3.app/" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+
+    <!-- Open Graph / Social Preview -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="VaultS3" />
+    <meta property="og:title" content="VaultS3 — Zero-Custody Jira Cloud Backup &amp; Restore" />
+    <meta
+      property="og:description"
+      content="Own your Jira Cloud backups in your own AWS S3, Cloudflare R2, or Azure Blob storage with least-privilege IAM (no s3:DeleteObject), SHA-256 deduplication, and dry-run-first granular restore."
+    />
+    <meta property="og:url" content="https://vaults3.app/" />
+    <meta property="og:image" content="./og-card.svg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="VaultS3 — Zero-Custody Jira Cloud Backup &amp; Restore" />
+    <meta
+      name="twitter:description"
+      content="Bring-your-own-storage Jira Cloud backups with zero vendor data custody, anomaly detection, and instant SOC 2 proof PDFs."
+    />
+    <meta name="twitter:image" content="./og-card.svg" />
+
+    <!-- Structured Data (JSON-LD) for Search Engine Indexing -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "VaultS3",
+        "applicationCategory": "BusinessApplication",
+        "operatingSystem": "Web, Atlassian Jira Cloud",
+        "description": "Zero-custody Bring-Your-Own-Storage (BYO-S3) backup, SHA-256 integrity verification, anomaly detection, and granular dry-run-first restore for Jira Cloud.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
+
+    <!-- Instant theme initialization & theme-color sync (prevents FOUC) -->
     <script>
       (function () {
+        var darkColor = '#0C0D10';
+        var lightColor = '#F6F7F9';
+        function applyTheme(theme) {
+          document.documentElement.setAttribute('data-theme', theme);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) {
+            meta.setAttribute('content', theme === 'light' ? lightColor : darkColor);
+          }
+          var statusMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+          if (statusMeta) {
+            statusMeta.setAttribute('content', theme === 'light' ? 'default' : 'black-translucent');
+          }
+        }
         try {
           var isForge = typeof window.__forgeInvoke === 'function';
           if (isForge) {
-            document.documentElement.setAttribute('data-theme', 'light');
-            return;
+            applyTheme('light');
+          } else {
+            var saved = window.localStorage.getItem('vaults3_theme');
+            var theme = saved === 'light' || saved === 'dark' ? saved : 'dark';
+            applyTheme(theme);
           }
-          var saved = window.localStorage.getItem('vaults3_theme');
-          var theme = saved === 'light' || saved === 'dark' ? saved : 'dark';
-          document.documentElement.setAttribute('data-theme', theme);
+          // Keep theme-color meta synchronized whenever React toggles data-theme
+          if (typeof MutationObserver === 'function') {
+            new MutationObserver(function () {
+              var current = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+              var meta = document.querySelector('meta[name="theme-color"]');
+              if (meta) meta.setAttribute('content', current === 'light' ? lightColor : darkColor);
+            }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+          }
         } catch (e) {
-          document.documentElement.setAttribute('data-theme', 'dark');
+          applyTheme('dark');
         }
       })();
     </script>
+
+    <!-- Critical Preloader CSS (zero-flash instant paint matching Obsidian/Porcelain + Emerald tokens) -->
+    <style>
+      #vs3-preloader {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        background: #0c0d10;
+        color: #f4f4f5;
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        transition: opacity 0.25s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      html[data-theme='light'] #vs3-preloader {
+        background: #f6f7f9;
+        color: #111318;
+      }
+      .vs3-pl-mark {
+        width: 44px;
+        height: 44px;
+        border-radius: 11px;
+        border: 1px solid rgba(244, 244, 245, 0.14);
+        background: #111318;
+        display: grid;
+        place-items: center;
+        color: #f4f4f5;
+      }
+      html[data-theme='light'] .vs3-pl-mark {
+        border-color: rgba(17, 24, 39, 0.14);
+        background: #ffffff;
+        color: #111318;
+      }
+      .vs3-pl-title {
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+      }
+      .vs3-pl-bar {
+        width: 136px;
+        height: 2px;
+        border-radius: 999px;
+        background: rgba(244, 244, 245, 0.1);
+        overflow: hidden;
+      }
+      html[data-theme='light'] .vs3-pl-bar {
+        background: rgba(17, 24, 39, 0.1);
+      }
+      .vs3-pl-bar::after {
+        content: '';
+        display: block;
+        width: 42%;
+        height: 100%;
+        border-radius: 999px;
+        background: #10b981;
+        animation: vs3-pl-slide 1.15s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+      }
+      html[data-theme='light'] .vs3-pl-bar::after {
+        background: #047857;
+      }
+      @keyframes vs3-pl-slide {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(260%); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .vs3-pl-bar::after { animation: none; width: 100%; opacity: 0.7; }
+      }
+      .vs3-noscript {
+        padding: 32px;
+        text-align: center;
+        font-family: system-ui, sans-serif;
+        color: #111318;
+        background: #f6f7f9;
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <noscript>
+      <div class="vs3-noscript">
+        <strong>VaultS3 requires JavaScript</strong> to run the backup &amp; restore console. Please enable JavaScript and reload.
+      </div>
+    </noscript>
+    <div id="root">
+      <div id="vs3-preloader" role="status" aria-live="polite" aria-label="Loading VaultS3">
+        <div class="vs3-pl-mark" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
+            <path
+              d="M16 5.5L25 8.8V16.2C25 21.3 21.1 25.1 16 26.8C10.9 25.1 7 21.3 7 16.2V8.8L16 5.5Z"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linejoin="round"
+            />
+            <path d="M11.1 12H20.9" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <path d="M11.5 15.9H17.1" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <path d="M13 19.8H19" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <rect x="18.6" y="14.9" width="2.6" height="2" rx="0.6" fill="#10B981" />
+          </svg>
+        </div>
+        <div class="vs3-pl-title">VaultS3</div>
+        <div class="vs3-pl-bar" aria-hidden="true"></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -5,21 +5,27 @@ import {
   type AlertChannel,
   type AlertChannelType,
   type AuditLogEntry,
+  type AuthProvider,
   type BackupCheckpoint,
   type BackupRun,
   type BackupSchedule,
   type BackupStatus,
   type BackupTriggerType,
   type DryRunDiffReport,
+  type MemberStatus,
+  type OrganizationMember,
+  type OrgRole,
   type PlanTier,
   type RestoreJob,
   type RestoreJobStatus,
   type RestoreMode,
   type RestoreScopeType,
+  type SessionStatus,
   type StorageConnection,
   type StorageProvider,
   type StorageVerificationResult,
-  type Tenant
+  type Tenant,
+  type UserSession
 } from '@vaults3/shared';
 
 const { Pool } = pg;
@@ -36,8 +42,30 @@ export interface RestoreJobRecord extends RestoreJob {
 export interface EnsureTenantInput {
   cloudId: string;
   siteUrl: string;
+  clerkOrgId?: string | null;
   planTier?: PlanTier;
   licensedUsers?: number;
+}
+
+export interface UpsertMemberInput {
+  clerkUserId: string;
+  email: string;
+  displayName: string;
+  role: OrgRole;
+  status?: MemberStatus;
+  lastLoginAt?: string | null;
+  /** When true, existing role/status in DB are authoritative (prevents stale JWT re-escalation). */
+  preserveExistingRole?: boolean;
+}
+
+export interface UpsertSessionInput {
+  memberId?: string | null;
+  actorAccountId: string;
+  externalSessionId: string;
+  authProvider: AuthProvider;
+  ipHash?: string | null;
+  userAgentSummary?: string | null;
+  expiresAt?: string | null;
 }
 
 export interface UpsertStorageInput {
@@ -127,8 +155,37 @@ export interface AppendAuditLogInput {
 export interface TenantRepository {
   ensureTenant(input: EnsureTenantInput): Promise<Tenant>;
   getTenantByCloudId(cloudId: string): Promise<Tenant | null>;
+  getTenantByClerkOrgId(clerkOrgId: string): Promise<Tenant | null>;
   getTenantById(tenantId: string): Promise<Tenant | null>;
   listTenants(): Promise<Tenant[]>;
+
+  upsertMember(tenantId: string, input: UpsertMemberInput): Promise<OrganizationMember>;
+  getMemberById(tenantId: string, memberId: string): Promise<OrganizationMember | null>;
+  getMemberByClerkUserId(tenantId: string, clerkUserId: string): Promise<OrganizationMember | null>;
+  listMembers(tenantId: string): Promise<OrganizationMember[]>;
+  updateMemberRole(tenantId: string, memberId: string, role: OrgRole): Promise<OrganizationMember | null>;
+  updateMemberStatus(tenantId: string, memberId: string, status: MemberStatus): Promise<OrganizationMember | null>;
+  countActiveOwners(tenantId: string): Promise<number>;
+  suspendMemberAcrossTenants?(clerkUserId: string): Promise<number>;
+
+  upsertSession(tenantId: string, input: UpsertSessionInput): Promise<UserSession>;
+  getSessionById(tenantId: string, sessionId: string): Promise<UserSession | null>;
+  getSessionByExternalId(externalSessionId: string): Promise<UserSession | null>;
+  listSessionsForTenant(tenantId: string, limit?: number): Promise<UserSession[]>;
+  listSessionsForActor(tenantId: string, actorAccountId: string, limit?: number): Promise<UserSession[]>;
+  revokeSession(
+    tenantId: string,
+    sessionId: string,
+    options?: { reason?: string | null; revokedByMemberId?: string | null }
+  ): Promise<UserSession | null>;
+  revokeSessionByExternalId(externalSessionId: string, reason?: string | null): Promise<UserSession | null>;
+  revokeAllSessionsForMember(
+    tenantId: string,
+    memberId: string,
+    options?: { reason?: string | null; revokedByMemberId?: string | null }
+  ): Promise<number>;
+
+  recordWebhookEventIfNew(provider: 'clerk', eventId: string, eventType: string): Promise<boolean>;
 
   getOrCreateExternalId(tenantId: string): Promise<string>;
   upsertStorageConnection(tenantId: string, input: UpsertStorageInput): Promise<StorageConnectionRecord>;
@@ -183,10 +240,46 @@ function mapTenantRow(row: Record<string, unknown>): Tenant {
     id: String(row.id),
     cloudId: String(row.cloud_id),
     siteUrl: String(row.site_url),
+    clerkOrgId: row.clerk_org_id ? String(row.clerk_org_id) : null,
     planTier: row.plan_tier as PlanTier,
     licensedUsers: Number(row.licensed_users),
     createdAt: toIso(row.created_at as Date | string) ?? new Date().toISOString(),
     updatedAt: toIso(row.updated_at as Date | string) ?? new Date().toISOString()
+  };
+}
+
+function mapMemberRow(row: Record<string, unknown>): OrganizationMember {
+  return {
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    clerkUserId: String(row.clerk_user_id),
+    email: String(row.email),
+    displayName: String(row.display_name),
+    role: row.role as OrgRole,
+    status: row.status as MemberStatus,
+    lastLoginAt: toIso(row.last_login_at as Date | string | null),
+    createdAt: toIso(row.created_at as Date | string) ?? new Date().toISOString(),
+    updatedAt: toIso(row.updated_at as Date | string) ?? new Date().toISOString()
+  };
+}
+
+function mapSessionRow(row: Record<string, unknown>): UserSession {
+  return {
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    memberId: row.member_id ? String(row.member_id) : null,
+    actorAccountId: String(row.actor_account_id),
+    externalSessionId: String(row.external_session_id),
+    authProvider: row.auth_provider as AuthProvider,
+    ipHash: row.ip_hash ? String(row.ip_hash) : null,
+    userAgentSummary: row.user_agent_summary ? String(row.user_agent_summary) : null,
+    status: row.status as SessionStatus,
+    revokedReason: row.revoked_reason ? String(row.revoked_reason) : null,
+    revokedByMemberId: row.revoked_by_member_id ? String(row.revoked_by_member_id) : null,
+    lastSeenAt: toIso(row.last_seen_at as Date | string) ?? new Date().toISOString(),
+    expiresAt: toIso(row.expires_at as Date | string | null),
+    createdAt: toIso(row.created_at as Date | string) ?? new Date().toISOString(),
+    revokedAt: toIso(row.revoked_at as Date | string | null)
   };
 }
 
@@ -299,6 +392,7 @@ export class PostgresRepository implements TenantRepository {
     if (typeof databaseUrlOrPool === 'string') {
       const requiresSsl =
         /[?&]sslmode=(require|verify-full|verify-ca)\b/i.test(databaseUrlOrPool) ||
+        /\.supabase\.(co|com)\b/i.test(databaseUrlOrPool) ||
         process.env.NODE_ENV === 'production';
       this.pool = new Pool({
         connectionString: databaseUrlOrPool,
@@ -319,19 +413,31 @@ export class PostgresRepository implements TenantRepository {
 
   public async ensureTenant(input: EnsureTenantInput): Promise<Tenant> {
     const res = await this.pool.query(
-      `INSERT INTO tenants (cloud_id, site_url, plan_tier, licensed_users)
-       VALUES ($1, $2, $3, $4)
+      `INSERT INTO tenants (cloud_id, site_url, clerk_org_id, plan_tier, licensed_users)
+       VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (cloud_id) DO UPDATE
          SET site_url = EXCLUDED.site_url,
+             clerk_org_id = COALESCE(EXCLUDED.clerk_org_id, tenants.clerk_org_id),
              updated_at = now()
        RETURNING *`,
-      [input.cloudId, input.siteUrl, input.planTier ?? 'free', input.licensedUsers ?? 10]
+      [
+        input.cloudId,
+        input.siteUrl,
+        input.clerkOrgId ?? null,
+        input.planTier ?? 'free',
+        input.licensedUsers ?? 10
+      ]
     );
     return mapTenantRow(res.rows[0] as Record<string, unknown>);
   }
 
   public async getTenantByCloudId(cloudId: string): Promise<Tenant | null> {
     const res = await this.pool.query(`SELECT * FROM tenants WHERE cloud_id = $1 LIMIT 1`, [cloudId]);
+    return res.rows[0] ? mapTenantRow(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  public async getTenantByClerkOrgId(clerkOrgId: string): Promise<Tenant | null> {
+    const res = await this.pool.query(`SELECT * FROM tenants WHERE clerk_org_id = $1 LIMIT 1`, [clerkOrgId]);
     return res.rows[0] ? mapTenantRow(res.rows[0] as Record<string, unknown>) : null;
   }
 
@@ -343,6 +449,246 @@ export class PostgresRepository implements TenantRepository {
   public async listTenants(): Promise<Tenant[]> {
     const res = await this.pool.query(`SELECT * FROM tenants ORDER BY created_at ASC`);
     return res.rows.map((r) => mapTenantRow(r as Record<string, unknown>));
+  }
+
+  public async upsertMember(tenantId: string, input: UpsertMemberInput): Promise<OrganizationMember> {
+    const res = await this.pool.query(
+      `INSERT INTO organization_members (tenant_id, clerk_user_id, email, display_name, role, status, last_login_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (tenant_id, clerk_user_id) DO UPDATE
+         SET email = EXCLUDED.email,
+             display_name = EXCLUDED.display_name,
+             role = CASE WHEN $8::boolean THEN organization_members.role ELSE EXCLUDED.role END,
+             last_login_at = COALESCE(EXCLUDED.last_login_at, organization_members.last_login_at),
+             updated_at = now()
+       RETURNING *`,
+      [
+        tenantId,
+        input.clerkUserId,
+        input.email,
+        input.displayName,
+        input.role,
+        input.status ?? 'active',
+        input.lastLoginAt ?? null,
+        Boolean(input.preserveExistingRole)
+      ]
+    );
+    return mapMemberRow(res.rows[0] as Record<string, unknown>);
+  }
+
+  public async getMemberById(tenantId: string, memberId: string): Promise<OrganizationMember | null> {
+    const res = await this.pool.query(
+      `SELECT * FROM organization_members WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
+      [tenantId, memberId]
+    );
+    return res.rows[0] ? mapMemberRow(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  public async getMemberByClerkUserId(tenantId: string, clerkUserId: string): Promise<OrganizationMember | null> {
+    const res = await this.pool.query(
+      `SELECT * FROM organization_members WHERE tenant_id = $1 AND clerk_user_id = $2 LIMIT 1`,
+      [tenantId, clerkUserId]
+    );
+    return res.rows[0] ? mapMemberRow(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  public async listMembers(tenantId: string): Promise<OrganizationMember[]> {
+    const res = await this.pool.query(
+      `SELECT * FROM organization_members WHERE tenant_id = $1 ORDER BY created_at ASC`,
+      [tenantId]
+    );
+    return res.rows.map((r) => mapMemberRow(r as Record<string, unknown>));
+  }
+
+  public async updateMemberRole(
+    tenantId: string,
+    memberId: string,
+    role: OrgRole
+  ): Promise<OrganizationMember | null> {
+    const res = await this.pool.query(
+      `UPDATE organization_members
+       SET role = $3, updated_at = now()
+       WHERE tenant_id = $1 AND id = $2
+       RETURNING *`,
+      [tenantId, memberId, role]
+    );
+    return res.rows[0] ? mapMemberRow(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  public async updateMemberStatus(
+    tenantId: string,
+    memberId: string,
+    status: MemberStatus
+  ): Promise<OrganizationMember | null> {
+    const res = await this.pool.query(
+      `UPDATE organization_members
+       SET status = $3, updated_at = now()
+       WHERE tenant_id = $1 AND id = $2
+       RETURNING *`,
+      [tenantId, memberId, status]
+    );
+    return res.rows[0] ? mapMemberRow(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  public async countActiveOwners(tenantId: string): Promise<number> {
+    const res = await this.pool.query(
+      `SELECT count(*)::int AS cnt FROM organization_members
+       WHERE tenant_id = $1 AND role = 'owner' AND status = 'active'`,
+      [tenantId]
+    );
+    return Number((res.rows[0] as Record<string, unknown>)?.cnt ?? 0);
+  }
+
+  public async suspendMemberAcrossTenants(clerkUserId: string): Promise<number> {
+    const res = await this.pool.query(
+      `WITH updated AS (
+         UPDATE organization_members
+         SET status = 'suspended', updated_at = now()
+         WHERE clerk_user_id = $1 AND status <> 'suspended'
+         RETURNING id, tenant_id
+       )
+       UPDATE user_sessions us
+       SET status = 'revoked',
+           revoked_reason = 'user_deleted_in_clerk',
+           revoked_at = now()
+       FROM updated u
+       WHERE us.member_id = u.id AND us.status = 'active'`,
+      [clerkUserId]
+    );
+    return res.rowCount ?? 0;
+  }
+
+  public async upsertSession(tenantId: string, input: UpsertSessionInput): Promise<UserSession> {
+    const res = await this.pool.query(
+      `INSERT INTO user_sessions (
+         tenant_id, member_id, actor_account_id, external_session_id,
+         auth_provider, ip_hash, user_agent_summary, status, last_seen_at, expires_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', now(), $8)
+       ON CONFLICT (external_session_id) DO UPDATE
+         SET last_seen_at = now(),
+             ip_hash = COALESCE(EXCLUDED.ip_hash, user_sessions.ip_hash),
+             user_agent_summary = COALESCE(EXCLUDED.user_agent_summary, user_sessions.user_agent_summary),
+             expires_at = COALESCE(EXCLUDED.expires_at, user_sessions.expires_at)
+       RETURNING *`,
+      [
+        tenantId,
+        input.memberId ?? null,
+        input.actorAccountId,
+        input.externalSessionId,
+        input.authProvider,
+        input.ipHash ?? null,
+        input.userAgentSummary ?? null,
+        input.expiresAt ?? null
+      ]
+    );
+    return mapSessionRow(res.rows[0] as Record<string, unknown>);
+  }
+
+  public async getSessionById(tenantId: string, sessionId: string): Promise<UserSession | null> {
+    const res = await this.pool.query(
+      `SELECT * FROM user_sessions WHERE tenant_id = $1 AND id = $2 LIMIT 1`,
+      [tenantId, sessionId]
+    );
+    return res.rows[0] ? mapSessionRow(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  public async getSessionByExternalId(externalSessionId: string): Promise<UserSession | null> {
+    const res = await this.pool.query(
+      `SELECT * FROM user_sessions WHERE external_session_id = $1 LIMIT 1`,
+      [externalSessionId]
+    );
+    return res.rows[0] ? mapSessionRow(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  public async listSessionsForTenant(tenantId: string, limit = 100): Promise<UserSession[]> {
+    const safeLimit = Math.min(Math.max(limit, 1), 200);
+    const res = await this.pool.query(
+      `SELECT * FROM user_sessions WHERE tenant_id = $1 ORDER BY last_seen_at DESC LIMIT $2`,
+      [tenantId, safeLimit]
+    );
+    return res.rows.map((r) => mapSessionRow(r as Record<string, unknown>));
+  }
+
+  public async listSessionsForActor(
+    tenantId: string,
+    actorAccountId: string,
+    limit = 50
+  ): Promise<UserSession[]> {
+    const safeLimit = Math.min(Math.max(limit, 1), 100);
+    const res = await this.pool.query(
+      `SELECT * FROM user_sessions
+       WHERE tenant_id = $1 AND actor_account_id = $2
+       ORDER BY last_seen_at DESC LIMIT $3`,
+      [tenantId, actorAccountId, safeLimit]
+    );
+    return res.rows.map((r) => mapSessionRow(r as Record<string, unknown>));
+  }
+
+  public async revokeSession(
+    tenantId: string,
+    sessionId: string,
+    options: { reason?: string | null; revokedByMemberId?: string | null } = {}
+  ): Promise<UserSession | null> {
+    const res = await this.pool.query(
+      `UPDATE user_sessions
+       SET status = 'revoked',
+           revoked_reason = COALESCE($3, revoked_reason),
+           revoked_by_member_id = COALESCE($4, revoked_by_member_id),
+           revoked_at = COALESCE(revoked_at, now())
+       WHERE tenant_id = $1 AND id = $2
+       RETURNING *`,
+      [tenantId, sessionId, options.reason ?? null, options.revokedByMemberId ?? null]
+    );
+    return res.rows[0] ? mapSessionRow(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  public async revokeSessionByExternalId(
+    externalSessionId: string,
+    reason?: string | null
+  ): Promise<UserSession | null> {
+    const res = await this.pool.query(
+      `UPDATE user_sessions
+       SET status = 'revoked',
+           revoked_reason = COALESCE($2, revoked_reason),
+           revoked_at = COALESCE(revoked_at, now())
+       WHERE external_session_id = $1
+       RETURNING *`,
+      [externalSessionId, reason ?? null]
+    );
+    return res.rows[0] ? mapSessionRow(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  public async revokeAllSessionsForMember(
+    tenantId: string,
+    memberId: string,
+    options: { reason?: string | null; revokedByMemberId?: string | null } = {}
+  ): Promise<number> {
+    const res = await this.pool.query(
+      `UPDATE user_sessions
+       SET status = 'revoked',
+           revoked_reason = COALESCE($3, revoked_reason),
+           revoked_by_member_id = COALESCE($4, revoked_by_member_id),
+           revoked_at = now()
+       WHERE tenant_id = $1 AND member_id = $2 AND status = 'active'`,
+      [tenantId, memberId, options.reason ?? null, options.revokedByMemberId ?? null]
+    );
+    return res.rowCount ?? 0;
+  }
+
+  public async recordWebhookEventIfNew(
+    provider: 'clerk',
+    eventId: string,
+    eventType: string
+  ): Promise<boolean> {
+    const res = await this.pool.query(
+      `INSERT INTO webhook_events (provider, event_id, event_type)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (provider, event_id) DO NOTHING
+       RETURNING id`,
+      [provider, eventId, eventType]
+    );
+    return (res.rowCount ?? 0) > 0;
   }
 
   public async getOrCreateExternalId(tenantId: string): Promise<string> {
@@ -801,6 +1147,11 @@ export class PostgresRepository implements TenantRepository {
 export class InMemoryRepository implements TenantRepository {
   private readonly tenants = new Map<string, Tenant>();
   private readonly tenantIdByCloudId = new Map<string, string>();
+  private readonly tenantIdByClerkOrgId = new Map<string, string>();
+  private readonly members = new Map<string, OrganizationMember>();
+  private readonly sessions = new Map<string, UserSession>();
+  private readonly sessionIdByExternalId = new Map<string, string>();
+  private readonly webhookEvents = new Set<string>();
   private readonly storage = new Map<string, StorageConnectionRecord>();
   private readonly schedules = new Map<string, BackupSchedule>();
   private readonly runs = new Map<string, BackupRun>();
@@ -834,9 +1185,13 @@ export class InMemoryRepository implements TenantRepository {
       const updated: Tenant = {
         ...existing,
         siteUrl: input.siteUrl,
+        clerkOrgId: input.clerkOrgId ?? existing.clerkOrgId ?? null,
         updatedAt: now
       };
       this.tenants.set(existingId, updated);
+      if (updated.clerkOrgId) {
+        this.tenantIdByClerkOrgId.set(updated.clerkOrgId, updated.id);
+      }
       return this.clone(updated);
     }
 
@@ -844,6 +1199,7 @@ export class InMemoryRepository implements TenantRepository {
       id: crypto.randomUUID(),
       cloudId: input.cloudId,
       siteUrl: input.siteUrl,
+      clerkOrgId: input.clerkOrgId ?? null,
       planTier: input.planTier ?? 'free',
       licensedUsers: input.licensedUsers ?? 10,
       createdAt: now,
@@ -851,11 +1207,21 @@ export class InMemoryRepository implements TenantRepository {
     };
     this.tenants.set(tenant.id, tenant);
     this.tenantIdByCloudId.set(tenant.cloudId, tenant.id);
+    if (tenant.clerkOrgId) {
+      this.tenantIdByClerkOrgId.set(tenant.clerkOrgId, tenant.id);
+    }
     return this.clone(tenant);
   }
 
   public async getTenantByCloudId(cloudId: string): Promise<Tenant | null> {
     const id = this.tenantIdByCloudId.get(cloudId);
+    if (!id) return null;
+    const t = this.tenants.get(id);
+    return t ? this.clone(t) : null;
+  }
+
+  public async getTenantByClerkOrgId(clerkOrgId: string): Promise<Tenant | null> {
+    const id = this.tenantIdByClerkOrgId.get(clerkOrgId);
     if (!id) return null;
     const t = this.tenants.get(id);
     return t ? this.clone(t) : null;
@@ -868,6 +1234,254 @@ export class InMemoryRepository implements TenantRepository {
 
   public async listTenants(): Promise<Tenant[]> {
     return Array.from(this.tenants.values()).map((t) => this.clone(t));
+  }
+
+  public async upsertMember(tenantId: string, input: UpsertMemberInput): Promise<OrganizationMember> {
+    const now = new Date().toISOString();
+    const existing = Array.from(this.members.values()).find(
+      (m) => m.tenantId === tenantId && m.clerkUserId === input.clerkUserId
+    );
+    if (existing) {
+      const updated: OrganizationMember = {
+        ...existing,
+        email: input.email,
+        displayName: input.displayName,
+        role: input.preserveExistingRole ? existing.role : input.role,
+        lastLoginAt: input.lastLoginAt ?? existing.lastLoginAt ?? null,
+        updatedAt: now
+      };
+      this.members.set(existing.id, updated);
+      return this.clone(updated);
+    }
+    const created: OrganizationMember = {
+      id: crypto.randomUUID(),
+      tenantId,
+      clerkUserId: input.clerkUserId,
+      email: input.email,
+      displayName: input.displayName,
+      role: input.role,
+      status: input.status ?? 'active',
+      lastLoginAt: input.lastLoginAt ?? null,
+      createdAt: now,
+      updatedAt: now
+    };
+    this.members.set(created.id, created);
+    return this.clone(created);
+  }
+
+  public async getMemberById(tenantId: string, memberId: string): Promise<OrganizationMember | null> {
+    const m = this.members.get(memberId);
+    if (!m || m.tenantId !== tenantId) return null;
+    return this.clone(m);
+  }
+
+  public async getMemberByClerkUserId(tenantId: string, clerkUserId: string): Promise<OrganizationMember | null> {
+    const m = Array.from(this.members.values()).find(
+      (entry) => entry.tenantId === tenantId && entry.clerkUserId === clerkUserId
+    );
+    return m ? this.clone(m) : null;
+  }
+
+  public async listMembers(tenantId: string): Promise<OrganizationMember[]> {
+    return Array.from(this.members.values())
+      .filter((m) => m.tenantId === tenantId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((m) => this.clone(m));
+  }
+
+  public async updateMemberRole(
+    tenantId: string,
+    memberId: string,
+    role: OrgRole
+  ): Promise<OrganizationMember | null> {
+    const existing = this.members.get(memberId);
+    if (!existing || existing.tenantId !== tenantId) return null;
+    const updated: OrganizationMember = {
+      ...existing,
+      role,
+      updatedAt: new Date().toISOString()
+    };
+    this.members.set(memberId, updated);
+    return this.clone(updated);
+  }
+
+  public async updateMemberStatus(
+    tenantId: string,
+    memberId: string,
+    status: MemberStatus
+  ): Promise<OrganizationMember | null> {
+    const existing = this.members.get(memberId);
+    if (!existing || existing.tenantId !== tenantId) return null;
+    const updated: OrganizationMember = {
+      ...existing,
+      status,
+      updatedAt: new Date().toISOString()
+    };
+    this.members.set(memberId, updated);
+    return this.clone(updated);
+  }
+
+  public async countActiveOwners(tenantId: string): Promise<number> {
+    return Array.from(this.members.values()).filter(
+      (m) => m.tenantId === tenantId && m.role === 'owner' && m.status === 'active'
+    ).length;
+  }
+
+  public async suspendMemberAcrossTenants(clerkUserId: string): Promise<number> {
+    let revokedCount = 0;
+    const now = new Date().toISOString();
+    for (const member of this.members.values()) {
+      if (member.clerkUserId !== clerkUserId) continue;
+      if (member.status !== 'suspended') {
+        this.members.set(member.id, { ...member, status: 'suspended', updatedAt: now });
+      }
+      revokedCount += await this.revokeAllSessionsForMember(member.tenantId, member.id, {
+        reason: 'user_deleted_in_clerk'
+      });
+    }
+    return revokedCount;
+  }
+
+  public async upsertSession(tenantId: string, input: UpsertSessionInput): Promise<UserSession> {
+    const now = new Date().toISOString();
+    const existingId = this.sessionIdByExternalId.get(input.externalSessionId);
+    if (existingId) {
+      const existing = this.sessions.get(existingId)!;
+      const updated: UserSession = {
+        ...existing,
+        lastSeenAt: now,
+        ipHash: input.ipHash ?? existing.ipHash ?? null,
+        userAgentSummary: input.userAgentSummary ?? existing.userAgentSummary ?? null,
+        expiresAt: input.expiresAt ?? existing.expiresAt ?? null
+      };
+      this.sessions.set(existingId, updated);
+      return this.clone(updated);
+    }
+    const created: UserSession = {
+      id: crypto.randomUUID(),
+      tenantId,
+      memberId: input.memberId ?? null,
+      actorAccountId: input.actorAccountId,
+      externalSessionId: input.externalSessionId,
+      authProvider: input.authProvider,
+      ipHash: input.ipHash ?? null,
+      userAgentSummary: input.userAgentSummary ?? null,
+      status: 'active',
+      revokedReason: null,
+      revokedByMemberId: null,
+      lastSeenAt: now,
+      expiresAt: input.expiresAt ?? null,
+      createdAt: now,
+      revokedAt: null
+    };
+    this.sessions.set(created.id, created);
+    this.sessionIdByExternalId.set(created.externalSessionId, created.id);
+    return this.clone(created);
+  }
+
+  public async getSessionById(tenantId: string, sessionId: string): Promise<UserSession | null> {
+    const s = this.sessions.get(sessionId);
+    if (!s || s.tenantId !== tenantId) return null;
+    return this.clone(s);
+  }
+
+  public async getSessionByExternalId(externalSessionId: string): Promise<UserSession | null> {
+    const id = this.sessionIdByExternalId.get(externalSessionId);
+    if (!id) return null;
+    const s = this.sessions.get(id);
+    return s ? this.clone(s) : null;
+  }
+
+  public async listSessionsForTenant(tenantId: string, limit = 100): Promise<UserSession[]> {
+    const safeLimit = Math.min(Math.max(limit, 1), 200);
+    return Array.from(this.sessions.values())
+      .filter((s) => s.tenantId === tenantId)
+      .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt))
+      .slice(0, safeLimit)
+      .map((s) => this.clone(s));
+  }
+
+  public async listSessionsForActor(
+    tenantId: string,
+    actorAccountId: string,
+    limit = 50
+  ): Promise<UserSession[]> {
+    const safeLimit = Math.min(Math.max(limit, 1), 100);
+    return Array.from(this.sessions.values())
+      .filter((s) => s.tenantId === tenantId && s.actorAccountId === actorAccountId)
+      .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt))
+      .slice(0, safeLimit)
+      .map((s) => this.clone(s));
+  }
+
+  public async revokeSession(
+    tenantId: string,
+    sessionId: string,
+    options: { reason?: string | null; revokedByMemberId?: string | null } = {}
+  ): Promise<UserSession | null> {
+    const existing = this.sessions.get(sessionId);
+    if (!existing || existing.tenantId !== tenantId) return null;
+    const updated: UserSession = {
+      ...existing,
+      status: 'revoked',
+      revokedReason: options.reason ?? existing.revokedReason ?? null,
+      revokedByMemberId: options.revokedByMemberId ?? existing.revokedByMemberId ?? null,
+      revokedAt: existing.revokedAt ?? new Date().toISOString()
+    };
+    this.sessions.set(sessionId, updated);
+    return this.clone(updated);
+  }
+
+  public async revokeSessionByExternalId(
+    externalSessionId: string,
+    reason?: string | null
+  ): Promise<UserSession | null> {
+    const id = this.sessionIdByExternalId.get(externalSessionId);
+    if (!id) return null;
+    const existing = this.sessions.get(id)!;
+    const updated: UserSession = {
+      ...existing,
+      status: 'revoked',
+      revokedReason: reason ?? existing.revokedReason ?? null,
+      revokedAt: existing.revokedAt ?? new Date().toISOString()
+    };
+    this.sessions.set(id, updated);
+    return this.clone(updated);
+  }
+
+  public async revokeAllSessionsForMember(
+    tenantId: string,
+    memberId: string,
+    options: { reason?: string | null; revokedByMemberId?: string | null } = {}
+  ): Promise<number> {
+    let count = 0;
+    const now = new Date().toISOString();
+    for (const s of this.sessions.values()) {
+      if (s.tenantId === tenantId && s.memberId === memberId && s.status === 'active') {
+        this.sessions.set(s.id, {
+          ...s,
+          status: 'revoked',
+          revokedReason: options.reason ?? s.revokedReason ?? null,
+          revokedByMemberId: options.revokedByMemberId ?? s.revokedByMemberId ?? null,
+          revokedAt: now
+        });
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  public async recordWebhookEventIfNew(
+    provider: 'clerk',
+    eventId: string,
+    _eventType: string
+  ): Promise<boolean> {
+    const exactKey = `${provider}:${eventId}`;
+    if (this.webhookEvents.has(exactKey)) {
+      return false;
+    }
+    this.webhookEvents.add(exactKey);
+    return true;
   }
 
   public async getOrCreateExternalId(tenantId: string): Promise<string> {

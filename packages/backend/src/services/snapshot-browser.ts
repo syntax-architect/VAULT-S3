@@ -49,6 +49,9 @@ interface RawSnapshotIssue {
   };
 }
 
+const MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024; // 64 MB gzip-bomb guard
+const SAFE_PROJECT_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
 function getSnapshotDirFromManifestKey(manifestKey: string): string {
   const idx = manifestKey.lastIndexOf('/');
   return idx >= 0 ? manifestKey.slice(0, idx + 1) : '';
@@ -72,7 +75,7 @@ function extractSummaryFields(raw: RawSnapshotIssue, fallbackProjectKey: string)
 }
 
 function parseJsonlGz(buffer: Buffer): RawSnapshotIssue[] {
-  const decompressed = gunzipSync(buffer).toString('utf8');
+  const decompressed = gunzipSync(buffer, { maxOutputLength: MAX_DECOMPRESSED_BYTES }).toString('utf8');
   const records: RawSnapshotIssue[] = [];
   for (const line of decompressed.split('\n')) {
     const trimmed = line.trim();
@@ -141,6 +144,7 @@ export class SnapshotBrowserService {
     const results: SnapshotSearchIssueHit[] = [];
 
     for (const projKey of projectKeys) {
+      if (!SAFE_PROJECT_KEY_RE.test(projKey)) continue;
       const issuesKey = `${snapshotDir}projects/${projKey}/issues.jsonl.gz`;
       const head = await storage.headObject(issuesKey);
       if (!head.exists) continue;

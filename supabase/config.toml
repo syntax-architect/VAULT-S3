@@ -1,0 +1,31 @@
+# VaultS3 Supabase Project Configuration
+# Use with Supabase CLI:
+#   supabase login
+#   supabase link --project-ref <YOUR_PROJECT_REF>
+#   supabase db push
+
+project_id = "vaults3"
+
+[api]
+enabled = false
+# PostgREST Data API is disabled by default because VaultS3 uses a
+# zero-custody backend API (service_role only) and enforces strict RLS +
+# REVOKE ALL on anon/authenticated roles.
+schemas = []
+max_rows = 100
+
+[db]
+port = 54322
+major_version = 16
+
+[db.pooler]
+enabled = true
+port = 54329
+pool_mode = "transaction"
+default_pool_size = 20
+max_client_conn = 100
+
+[auth]
+enabled = false
+# Authentication is handled by Clerk B2B + Atlassian Forge Invocation Tokens (FIT).
+enable_signup = false

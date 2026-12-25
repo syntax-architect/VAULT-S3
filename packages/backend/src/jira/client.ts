@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type {
   JiraAttachment,
@@ -288,12 +289,62 @@ function prependBannerToBody(body: unknown, bannerText: string): unknown {
 
 export { prependBannerToBody, toAdfDocument };
 
+const ALLOWED_ATLASSIAN_HOST_SUFFIXES = [
+  '.atlassian.net',
+  '.atlassian.com',
+  '.atl-paas.net',
+  '.jira.com'
+];
+
+/**
+ * Validates that an outbound URL is safe to send Jira Authorization headers to.
+ * Only permits the configured baseUrl origin or official HTTPS Atlassian domains.
+ */
+function assertSafeJiraAuthUrl(rawUrl: string, baseUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new JiraApiError('Invalid Jira request URL', 400, '<invalid-url>');
+  }
+
+  let baseOrigin: string | null = null;
+  let baseProtocol: string | null = null;
+  try {
+    const parsedBase = new URL(baseUrl);
+    baseOrigin = parsedBase.origin;
+    baseProtocol = parsedBase.protocol;
+  } catch {
+    baseOrigin = null;
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new JiraApiError('Blocked Jira URL with embedded credentials', 400, parsed.pathname);
+  }
+
+  if (baseOrigin && parsed.origin === baseOrigin && parsed.protocol === baseProtocol) {
+    return parsed;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (
+    parsed.protocol === 'https:' &&
+    (host === 'api.atlassian.com' ||
+      host === 'media.atlassian.com' ||
+      ALLOWED_ATLASSIAN_HOST_SUFFIXES.some((s) => host.endsWith(s)))
+  ) {
+    return parsed;
+  }
+
+  throw new JiraApiError('Blocked outbound Jira request to untrusted origin', 403, parsed.pathname);
+}
+
 function buildMultipartBody(
   filename: string,
   content: Buffer,
   mimeType: string,
 ): { body: Buffer; contentType: string } {
-  const boundary = `----VaultS3Boundary${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+  const boundary = `----VaultS3Boundary${randomBytes(16).toString('hex')}`;
   const safeFilename = filename.replace(/[\r\n"]/g, '_');
   const safeMime = mimeType.replace(/[\r\n]/g, '') || 'application/octet-stream';
   const preamble = Buffer.from(
@@ -465,7 +516,7 @@ export class JiraV3Client {
     opts: { allowNotFound?: boolean } = {},
   ): Promise<T> {
     const url = pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://')
-      ? pathOrUrl
+      ? assertSafeJiraAuthUrl(pathOrUrl, this.baseUrl).toString()
       : `${this.baseUrl}${pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`}`;
     const response = await this.requestRaw(url, init, opts);
     if (response.status === 204 || (opts.allowNotFound && response.status === 404)) {
@@ -769,10 +820,13 @@ export class JiraV3Client {
   }
 
   async downloadAttachmentStream(contentUrl: string): Promise<Readable> {
+    // Validate origin before attaching Authorization header (prevents SSRF & token exfiltration)
+    const safeUrl = assertSafeJiraAuthUrl(contentUrl, this.baseUrl).toString();
     // Never log contentUrl (may contain presigned credentials or PII)
-    const response = await this.requestRaw(contentUrl, {
+    const response = await this.requestRaw(safeUrl, {
       method: 'GET',
       headers: { Accept: '*/*' },
+      redirect: 'error',
     });
     if (response.body) {
       return toNodeReadable(response);

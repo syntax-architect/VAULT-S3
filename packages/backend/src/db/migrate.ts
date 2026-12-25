@@ -1,20 +1,46 @@
-import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readdir, readFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
 const { Pool } = pg;
 
 export async function runMigrations(databaseUrl: string): Promise<void> {
-  const pool = new Pool({ connectionString: databaseUrl });
+  const requiresSsl =
+    /[?&]sslmode=(require|verify-full|verify-ca)\b/i.test(databaseUrl) ||
+    /\.supabase\.(co|com)\b/i.test(databaseUrl) ||
+    process.env.NODE_ENV === 'production';
+
+  const pool = new Pool({
+    connectionString: databaseUrl,
+    ...(requiresSsl ? { ssl: { rejectUnauthorized: true } } : {})
+  });
   try {
     const currentDir = dirname(fileURLToPath(import.meta.url));
-    const schemaPath = join(currentDir, 'schema.sql');
-    const sql = await readFile(schemaPath, 'utf8');
+    const supabaseMigrationsDir = resolve(currentDir, '../../../../supabase/migrations');
+    let sqlFiles: string[] = [];
+
+    try {
+      const entries = await readdir(supabaseMigrationsDir);
+      sqlFiles = entries
+        .filter((name) => name.endsWith('.sql'))
+        .sort()
+        .map((name) => join(supabaseMigrationsDir, name));
+    } catch {
+      sqlFiles = [join(currentDir, 'schema.sql')];
+    }
+
+    if (sqlFiles.length === 0) {
+      sqlFiles = [join(currentDir, 'schema.sql')];
+    }
+
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      await client.query(sql);
+      for (const filePath of sqlFiles) {
+        const sql = await readFile(filePath, 'utf8');
+        await client.query(sql);
+      }
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK');

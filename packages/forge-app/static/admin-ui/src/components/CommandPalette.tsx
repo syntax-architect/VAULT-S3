@@ -43,10 +43,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 }) => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        onOpenChange(!open);
-      } else if (e.key === 'Escape' && open) {
+      if (e.key === 'Escape' && open) {
         onOpenChange(false);
       }
     };
@@ -73,20 +70,28 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         >
           <motion.div
             className="cmdk-dialog"
-            initial={{ opacity: 0, scale: 0.97, y: -8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.98, y: -6 }}
-            transition={{ duration: 0.18, ease: VAULT_EASE }}
+            initial={{ opacity: 0, y: 20, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 16, scale: 0.98 }}
+            transition={{ duration: 0.2, ease: VAULT_EASE }}
             onClick={(e) => e.stopPropagation()}
           >
+            <span className="sheet-handle" aria-hidden="true" />
             <Command label="VaultS3 Command Palette">
               <div className="cmdk-input-wrap">
                 <Search size={16} strokeWidth={1.5} />
                 <Command.Input placeholder="Jump to view or run action…" autoFocus />
-                <span className="kbd-chip">Esc</span>
+                <button
+                  type="button"
+                  className="kbd-chip"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => onOpenChange(false)}
+                >
+                  Esc
+                </button>
               </div>
 
-              <Command.List>
+              <Command.List data-lenis-prevent>
                 <Command.Empty>No matching commands.</Command.Empty>
 
                 <Command.Group heading="Navigation">
@@ -95,36 +100,40 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       <LayoutDashboard size={15} strokeWidth={1.5} />
                       Overview
                     </span>
-                    <span className="kbd-chip">G O</span>
+                    <span className="kbd-chip">1</span>
                   </Command.Item>
                   <Command.Item onSelect={() => run(() => onNavigate('snapshots'))}>
                     <span className="cmdk-item-left">
                       <Database size={15} strokeWidth={1.5} />
                       Snapshots
                     </span>
+                    <span className="kbd-chip">2</span>
                   </Command.Item>
                   <Command.Item onSelect={() => run(() => onNavigate('restore'))}>
                     <span className="cmdk-item-left">
                       <History size={15} strokeWidth={1.5} />
                       Restore
                     </span>
+                    <span className="kbd-chip">3</span>
                   </Command.Item>
                   <Command.Item onSelect={() => run(() => onNavigate('setup'))}>
                     <span className="cmdk-item-left">
                       <Cloud size={15} strokeWidth={1.5} />
-                      Storage Setup
+                      Storage setup
                     </span>
+                    <span className="kbd-chip">4</span>
                   </Command.Item>
                   <Command.Item onSelect={() => run(() => onNavigate('settings'))}>
                     <span className="cmdk-item-left">
                       <Settings size={15} strokeWidth={1.5} />
-                      Schedules &amp; Alerts
+                      Schedules &amp; alerts
                     </span>
+                    <span className="kbd-chip">5</span>
                   </Command.Item>
                   <Command.Item onSelect={() => run(onOpenShowcase)}>
                     <span className="cmdk-item-left">
                       <Globe size={15} strokeWidth={1.5} />
-                      View Product Showcase
+                      Product showcase
                     </span>
                   </Command.Item>
                 </Command.Group>
@@ -133,19 +142,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   <Command.Item onSelect={() => run(onRunBackup)}>
                     <span className="cmdk-item-left">
                       <Play size={15} strokeWidth={1.5} />
-                      Run Backup Now
+                      Run backup now
                     </span>
                   </Command.Item>
                   <Command.Item onSelect={() => run(onOpenDryRun)}>
                     <span className="cmdk-item-left">
                       <History size={15} strokeWidth={1.5} />
-                      Open Dry-Run Diff Preview
+                      Open dry-run diff preview
                     </span>
                   </Command.Item>
                   <Command.Item onSelect={() => run(onDownloadPdf)}>
                     <span className="cmdk-item-left">
                       <FileDown size={15} strokeWidth={1.5} />
-                      Download SOC 2 Proof PDF
+                      Download SOC 2 proof PDF
                     </span>
                   </Command.Item>
                   <Command.Item onSelect={() => run(onToggleTheme)}>
@@ -155,15 +164,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       ) : (
                         <Moon size={15} strokeWidth={1.5} />
                       )}
-                      Switch to {theme === 'dark' ? 'Light' : 'Dark'} theme
+                      Switch to {theme === 'dark' ? 'light' : 'dark'} theme
                     </span>
                   </Command.Item>
                 </Command.Group>
               </Command.List>
 
               <div className="cmdk-footer">
-                <span>Use arrow keys to navigate, Enter to run</span>
-                <span className="mono">VaultS3 v2</span>
+                <span>Arrow keys to navigate · Enter to run</span>
+                <span className="mono">VaultS3</span>
               </div>
             </Command>
           </motion.div>

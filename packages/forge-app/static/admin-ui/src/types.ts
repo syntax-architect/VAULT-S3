@@ -268,3 +268,54 @@ export interface CreateAlertChannelPayload {
   notifyOnFailure: boolean;
   notifyOnAnomaly: boolean;
 }
+
+export type OrgRole = 'owner' | 'admin' | 'operator' | 'viewer';
+export type MemberStatus = 'active' | 'invited' | 'suspended';
+export type SessionStatus = 'active' | 'revoked' | 'expired';
+
+export interface OrgMemberDto {
+  id: string;
+  tenantId: string;
+  clerkUserId: string;
+  email: string;
+  displayName: string;
+  role: OrgRole;
+  status: MemberStatus;
+  lastLoginAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserSessionDto {
+  id: string;
+  tenantId: string;
+  memberId?: string | null;
+  memberEmail?: string | null;
+  memberDisplayName?: string | null;
+  actorAccountId: string;
+  authProvider: 'clerk' | 'forge_fit';
+  userAgentSummary?: string | null;
+  status: SessionStatus;
+  revokedReason?: string | null;
+  isCurrent: boolean;
+  lastSeenAt: string;
+  expiresAt?: string | null;
+  createdAt: string;
+  revokedAt?: string | null;
+}
+
+export interface AuthMeDto {
+  authProvider: 'clerk' | 'forge_fit';
+  role: OrgRole;
+  permissions: string[];
+  user: {
+    accountId: string;
+    clerkUserId: string | null;
+    email: string | null;
+    displayName: string;
+    memberId: string | null;
+    status: MemberStatus;
+  };
+  tenant: TenantInfo & { clerkOrgId?: string | null };
+  session: UserSessionDto | null;
+}

@@ -3,12 +3,14 @@ services:
     image: postgres:16-alpine
     container_name: vaults3-postgres
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-vaults3}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vaults3_dev}
       POSTGRES_DB: ${POSTGRES_DB:-vaults3}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - vaults3_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -21,9 +23,11 @@ services:
     image: redis:7-alpine
     container_name: vaults3-redis
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - vaults3_redisdata:/data
     healthcheck:

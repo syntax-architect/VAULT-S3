@@ -90,6 +90,14 @@ function buildContainerClient(containerName: string, credentials: AzureBlobCrede
   if (credentials.sasUrl?.trim()) {
     const raw = credentials.sasUrl.trim();
     const parsed = new URL(raw);
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.username ||
+      parsed.password ||
+      !parsed.hostname.toLowerCase().endsWith('.blob.core.windows.net')
+    ) {
+      throw new Error('Azure Blob sasUrl must be an HTTPS URL targeting *.blob.core.windows.net');
+    }
     const trimmedPath = parsed.pathname.replace(/\/+$/, '');
     if (trimmedPath === `/${containerName}`) {
       return new ContainerClient(raw);

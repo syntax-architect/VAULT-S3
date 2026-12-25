@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none">
+  <style>
+    .bg { fill: #0C0D10; stroke: rgba(244, 244, 245, 0.14); }
+    .mark { stroke: #F4F4F5; }
+    .notch { fill: #10B981; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #FFFFFF; stroke: rgba(17, 24, 39, 0.14); }
+      .mark { stroke: #111318; }
+      .notch { fill: #047857; }
+    }
+  </style>
+  <rect class="bg" x="1" y="1" width="30" height="30" rx="7" stroke-width="1" />
+  <path
+    class="mark"
+    d="M16 5.5L25 8.8V16.2C25 21.3 21.1 25.1 16 26.8C10.9 25.1 7 21.3 7 16.2V8.8L16 5.5Z"
+    stroke-width="2"
+    stroke-linejoin="round"
+  />
+  <path class="mark" d="M11.1 12H20.9" stroke-width="2" stroke-linecap="round" />
+  <path class="mark" d="M11.5 15.9H17.1" stroke-width="2" stroke-linecap="round" />
+  <path class="mark" d="M13 19.8H19" stroke-width="2" stroke-linecap="round" />
+  <rect class="notch" x="18.6" y="14.9" width="2.6" height="2" rx="0.6" />
+</svg>

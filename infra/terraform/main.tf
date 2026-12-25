@@ -49,8 +49,54 @@ resource "aws_s3_bucket_public_access_block" "jira_backup" {
   restrict_public_buckets = true
 }
 
+resource "aws_s3_bucket_ownership_controls" "jira_backup" {
+  bucket = aws_s3_bucket.jira_backup.id
+
+  rule {
+    object_ownership = "BucketOwnerEnforced"
+  }
+}
+
+data "aws_iam_policy_document" "enforce_tls_only" {
+  statement {
+    sid     = "EnforceTLSOnly"
+    effect  = "Deny"
+    actions = ["s3:*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    resources = [
+      aws_s3_bucket.jira_backup.arn,
+      "${aws_s3_bucket.jira_backup.arn}/*",
+    ]
+
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "enforce_tls_only" {
+  bucket = aws_s3_bucket.jira_backup.id
+  policy = data.aws_iam_policy_document.enforce_tls_only.json
+}
+
 resource "aws_s3_bucket_lifecycle_configuration" "jira_backup" {
   bucket = aws_s3_bucket.jira_backup.id
+
+  rule {
+    id     = "AbortIncompleteMultipartUploads"
+    status = "Enabled"
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
 
   rule {
     id     = "ArchiveOldSnapshots"

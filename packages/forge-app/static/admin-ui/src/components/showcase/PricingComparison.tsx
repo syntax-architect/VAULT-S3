@@ -120,6 +120,8 @@ export const PricingComparison: React.FC = () => {
   const [billing, setBilling] = useState<'monthly' | 'annual'>('annual');
   const [openFaq, setOpenFaq] = useState<number>(0);
 
+  const sliderPct = ((users - 10) / (500 - 10)) * 100;
+
   const pricing = useMemo(() => {
     const v3 = calcVaultS3Monthly(users);
     const multiplier = billing === 'annual' ? 10 : 1;
@@ -185,6 +187,9 @@ export const PricingComparison: React.FC = () => {
               step={5}
               value={users}
               onChange={(e) => setUsers(Number(e.target.value))}
+              style={{
+                background: `linear-gradient(to right, var(--sc-accent) 0%, var(--sc-accent) ${sliderPct}%, var(--sc-border-strong) ${sliderPct}%, var(--sc-border-strong) 100%)`,
+              }}
             />
             <div className="vs3-slider-ticks">
               <span>10 (Free)</span>
@@ -194,7 +199,7 @@ export const PricingComparison: React.FC = () => {
             </div>
           </div>
 
-          <div className="vs3-tab-group" role="tablist" aria-label="Billing interval">
+          <div className="vs3-tab-group vs3-billing-tabs" role="tablist" aria-label="Billing interval">
             <button
               type="button"
               role="tab"
@@ -225,9 +230,26 @@ export const PricingComparison: React.FC = () => {
                   transition={{ duration: 0.2, ease: VAULT_EASE }}
                 />
               )}
-              <span style={{ position: 'relative', zIndex: 1 }}>Annual (2 months free)</span>
+              <span style={{ position: 'relative', zIndex: 1 }}>Annual (2 mo free)</span>
             </button>
           </div>
+        </div>
+
+        {/* Highlighted Annual Savings Bar */}
+        <div className="vs3-savings-banner">
+          <div className="vs3-savings-left">
+            <span className="vs3-dot" aria-hidden="true" />
+            <span>
+              At <strong className="vs3-tabular">{users} users</strong>, VaultS3 saves you{' '}
+              <strong className="vs3-savings-amount">
+                {formatUsd(pricing.rewindLowSaveAnnual)}–{formatUsd(pricing.rewindSaveAnnual)}
+              </strong>{' '}
+              every year vs Rewind Backups.
+            </span>
+          </div>
+          <span className="vs3-savings-meta">
+            {billing === 'annual' ? 'Billed 10 months/yr' : 'Switch to Annual for 2 months free'}
+          </span>
         </div>
 
         <div className="vs3-pricing-grid">
@@ -298,8 +320,8 @@ export const PricingComparison: React.FC = () => {
           </div>
         </div>
 
-        {/* Hairline Feature Matrix */}
-        <div className="vs3-matrix-wrap">
+        {/* Desktop Hairline Feature Matrix (> 680px) */}
+        <div className="vs3-matrix-wrap vs3-matrix-desktop">
           <table className="vs3-matrix">
             <thead>
               <tr>
@@ -344,8 +366,38 @@ export const PricingComparison: React.FC = () => {
           </table>
         </div>
 
+        {/* Mobile Stacked Feature Comparison Cards (<= 680px) */}
+        <div className="vs3-matrix-mobile" aria-label="Feature comparison">
+          {MATRIX_ROWS.map((row) => (
+            <div key={row.feature} className="vs3-mmatrix-card">
+              <div className="vs3-mmatrix-title">{row.feature}</div>
+              <div className="vs3-mmatrix-rows">
+                <div className="vs3-mmatrix-row is-featured">
+                  <span className="vs3-mmatrix-vendor">VaultS3</span>
+                  <span className="vs3-matrix-cell" style={{ color: 'var(--sc-accent)', fontWeight: 500 }}>
+                    <Check size={13} strokeWidth={1.75} />
+                    <span>{row.vaults3}</span>
+                  </span>
+                </div>
+                <div className="vs3-mmatrix-row">
+                  <span className="vs3-mmatrix-vendor">Rewind</span>
+                  <span className="vs3-mmatrix-val">{row.rewind}</span>
+                </div>
+                <div className="vs3-mmatrix-row">
+                  <span className="vs3-mmatrix-vendor">GitProtect</span>
+                  <span className="vs3-mmatrix-val">{row.gitprotect}</span>
+                </div>
+                <div className="vs3-mmatrix-row">
+                  <span className="vs3-mmatrix-vendor">Atlassian Native</span>
+                  <span className="vs3-mmatrix-val">{row.native}</span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
         {/* Animated FAQ Accordion */}
-        <div className="vs3-faq-grid">
+        <div id="faq" className="vs3-faq-grid" style={{ scrollMarginTop: 84 }}>
           <div>
             <h3
               style={{
@@ -356,7 +408,7 @@ export const PricingComparison: React.FC = () => {
                 color: 'var(--sc-text-primary)',
               }}
             >
-              Architecture & compliance questions
+              Architecture &amp; compliance questions
             </h3>
             <p style={{ margin: 0, fontSize: 14, color: 'var(--sc-text-secondary)', lineHeight: 1.6 }}>
               Verified answers for Jira administrators, security reviewers, and SOC 2 auditors.

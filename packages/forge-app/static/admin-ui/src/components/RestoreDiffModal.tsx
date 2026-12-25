@@ -156,12 +156,13 @@ export const RestoreDiffModal: React.FC<RestoreDiffModalProps> = ({
         >
           <motion.div
             className="modal-panel"
-            initial={{ opacity: 0, scale: 0.97, y: 12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.98, y: 8 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+            initial={{ opacity: 0, y: 28, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.98 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 34 }}
             onClick={(e) => e.stopPropagation()}
           >
+            <span className="sheet-handle" aria-hidden="true" />
             <div className="modal-header">
               <div>
                 <h2 className="modal-title" id="restore-modal-title">
@@ -222,7 +223,7 @@ export const RestoreDiffModal: React.FC<RestoreDiffModalProps> = ({
               {/* Scope inputs */}
               <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
                 {scope === 'single_issue' && (
-                  <div className="field" style={{ flex: 1, minWidth: 220 }}>
+                  <div className="field" style={{ flex: 1, minWidth: 200 }}>
                     <label className="field-label" htmlFor="diff-issue-key">Issue key</label>
                     <input
                       id="diff-issue-key"
@@ -233,7 +234,7 @@ export const RestoreDiffModal: React.FC<RestoreDiffModalProps> = ({
                   </div>
                 )}
                 {scope === 'jql_batch' && (
-                  <div className="field" style={{ flex: 1, minWidth: 280 }}>
+                  <div className="field" style={{ flex: 1, minWidth: 240 }}>
                     <label className="field-label" htmlFor="diff-jql">Scoped JQL filter</label>
                     <input
                       id="diff-jql"
@@ -244,7 +245,7 @@ export const RestoreDiffModal: React.FC<RestoreDiffModalProps> = ({
                   </div>
                 )}
                 {scope === 'project' && (
-                  <div className="field" style={{ flex: 1, minWidth: 220 }}>
+                  <div className="field" style={{ flex: 1, minWidth: 200 }}>
                     <label className="field-label" htmlFor="diff-project">Target project key</label>
                     <input
                       id="diff-project"
@@ -256,7 +257,7 @@ export const RestoreDiffModal: React.FC<RestoreDiffModalProps> = ({
                 )}
                 <button
                   type="button"
-                  className="btn btn-secondary"
+                  className="btn btn-secondary btn-touch"
                   onClick={() => runDryRun(scope)}
                   disabled={loading}
                 >
@@ -311,14 +312,14 @@ export const RestoreDiffModal: React.FC<RestoreDiffModalProps> = ({
                         </div>
 
                         {hasDeactivatedAssignee && report.availableFallbackUsers.length > 0 && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingLeft: 26, flexWrap: 'wrap' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', width: '100%' }}>
                             <label className="field-label" htmlFor="fallback-user">
                               Fallback assignee:
                             </label>
                             <select
                               id="fallback-user"
                               className="select"
-                              style={{ width: 290, height: 32 }}
+                              style={{ flex: 1, minWidth: 220, maxWidth: 320 }}
                               value={fallbackUser}
                               onChange={(e) => setFallbackUser(e.target.value)}
                             >
@@ -335,7 +336,7 @@ export const RestoreDiffModal: React.FC<RestoreDiffModalProps> = ({
 
                     {report.issues.map((issue) => (
                       <div key={issue.issueKey} className="card" style={{ boxShadow: 'none' }}>
-                        <div className="card-header" style={{ padding: '10px 16px', background: 'var(--bg-canvas)' }}>
+                        <div className="card-header" style={{ padding: '10px 14px', background: 'var(--bg-canvas)' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                             <strong className="mono" style={{ color: 'var(--text-primary)' }}>
                               {issue.issueKey}
@@ -349,10 +350,12 @@ export const RestoreDiffModal: React.FC<RestoreDiffModalProps> = ({
                             </span>
                           </div>
                           <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                            {issue.commentsToRestore} comments · {issue.attachmentsToRestore} attachments
+                            {issue.commentsToRestore}c · {issue.attachmentsToRestore}a
                           </span>
                         </div>
-                        <div className="table-wrap">
+
+                        {/* Desktop Side-by-Side Table */}
+                        <div className="desktop-table-only table-wrap">
                           <table className="data-table">
                             <thead>
                               <tr>
@@ -398,6 +401,45 @@ export const RestoreDiffModal: React.FC<RestoreDiffModalProps> = ({
                             </tbody>
                           </table>
                         </div>
+
+                        {/* Mobile Stacked Thumb-Friendly Diff Cards */}
+                        <div className="mobile-cards-only">
+                          {issue.fields.map((f) => {
+                            const key = `${issue.issueKey}:${f.field}`;
+                            const isChecked = Boolean(selected[key]);
+                            return (
+                              <label
+                                key={key}
+                                className={`diff-mobile-card ${isChecked ? 'selected' : ''}`}
+                                style={{ cursor: f.changed ? 'pointer' : 'default' }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                    <input
+                                      type="checkbox"
+                                      checked={isChecked}
+                                      disabled={!f.changed}
+                                      onChange={() => toggleField(key)}
+                                      style={{ accentColor: 'var(--accent)', width: 18, height: 18 }}
+                                    />
+                                    <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
+                                      {f.label}
+                                    </span>
+                                  </div>
+                                  {!f.changed && <span className="badge badge-neutral">Unchanged</span>}
+                                </div>
+                                <div className={f.changed ? 'diff-mobile-box diff-snap' : 'diff-mobile-box diff-same'}>
+                                  <div style={{ fontSize: 10.5, opacity: 0.78, marginBottom: 2 }}>Snapshot</div>
+                                  {f.snapshotValue}
+                                </div>
+                                <div className={f.changed ? 'diff-mobile-box diff-live' : 'diff-mobile-box diff-same'}>
+                                  <div style={{ fontSize: 10.5, opacity: 0.78, marginBottom: 2 }}>Live Jira</div>
+                                  {f.currentLiveValue}
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
                       </div>
                     ))}
                   </>
@@ -409,33 +451,33 @@ export const RestoreDiffModal: React.FC<RestoreDiffModalProps> = ({
               {result ? (
                 <>
                   <span className="badge badge-accent">Audit log recorded</span>
-                  <button type="button" className="btn btn-primary" onClick={onClose}>
+                  <button type="button" className="btn btn-primary btn-touch" onClick={onClose}>
                     Done
                   </button>
                 </>
               ) : (
                 <>
-                  <label className="checkbox-row" style={{ maxWidth: 520 }}>
+                  <label className="checkbox-row" style={{ maxWidth: 500 }}>
                     <input
                       type="checkbox"
                       checked={confirmed}
                       onChange={(e) => setConfirmed(e.target.checked)}
                     />
                     <span>
-                      I reviewed this dry-run diff ({selectedCount} selected field change(s)) and confirm executing these writes to live Jira Cloud.
+                      I reviewed this dry-run diff ({selectedCount} selected change(s)) and confirm executing writes to live Jira Cloud.
                     </span>
                   </label>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                     <span className="badge badge-neutral">
                       <ShieldCheck size={12} strokeWidth={1.6} />
                       Dry-run gated
                     </span>
-                    <button type="button" className="btn btn-secondary" onClick={onClose}>
+                    <button type="button" className="btn btn-secondary btn-touch" onClick={onClose}>
                       Cancel
                     </button>
                     <button
                       type="button"
-                      className="btn btn-primary"
+                      className="btn btn-primary btn-touch"
                       disabled={!confirmed || executing || selectedCount === 0 || !report}
                       onClick={handleExecute}
                     >

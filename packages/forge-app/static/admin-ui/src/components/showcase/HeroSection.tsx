@@ -1,23 +1,30 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
   CheckCircle2,
+  FileCheck2,
+  Fingerprint,
+  GitBranch,
   Lock,
+  Menu,
   Moon,
   ShieldCheck,
   Sun,
+  X,
 } from 'lucide-react';
-import { ShaChip, VAULT_EASE, VaultS3Mark } from './shared';
+import { BrandMark } from '../BrandMark';
+import { ShaChip, VAULT_EASE } from './shared';
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
 
 interface HeroSectionProps {
   onOpenConsole: (tab?: 'overview' | 'snapshots' | 'restore' | 'setup' | 'settings') => void;
   onNavigate: (targetId: string) => void;
+  onDrawerToggle?: (open: boolean) => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
 }
@@ -49,40 +56,91 @@ const RECENT_RUN_ROWS = [
   { key: 'run_20261222_0200', bucket: '2 retried attachments', size: '147 MB', status: 'warn' as const, label: 'Dec 22' },
 ];
 
+const NAV_ITEMS = [
+  { id: 'pipeline', label: 'Pipeline', meta: '4-stage zero-custody flow' },
+  { id: 'diff-preview', label: 'Dry-Run Diff', meta: 'Interactive restore sandbox' },
+  { id: 'security', label: 'Security', meta: 'IAM policy & no-delete proof' },
+  { id: 'pricing', label: 'Pricing', meta: '10–500 user calculator' },
+  { id: 'faq', label: 'FAQ', meta: 'API shutdown & compliance' },
+];
+
+const TRUST_STRIP_ITEMS = [
+  { icon: Lock, label: '0 B customer PII stored' },
+  { icon: ShieldCheck, label: 'No s3:DeleteObject IAM' },
+  { icon: Fingerprint, label: 'SHA-256 blob dedup' },
+  { icon: GitBranch, label: '7-pass restore' },
+  { icon: CheckCircle2, label: '2026 /search/jql API' },
+  { icon: FileCheck2, label: 'SOC 2 proof PDF' },
+];
+
 export const HeroSection: React.FC<HeroSectionProps> = ({
   onOpenConsole,
   onNavigate,
+  onDrawerToggle,
   theme,
   onToggleTheme,
 }) => {
   const heroRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   const spark = buildSparklinePaths(SPARKLINE_POINTS, 520, 92, 10);
+
+  const setDrawer = (next: boolean) => {
+    setDrawerOpen(next);
+    onDrawerToggle?.(next);
+  };
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDrawer(false);
+    };
+    const onResize = () => {
+      if (window.innerWidth > 820) setDrawer(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [drawerOpen]);
 
   useGSAP(
     () => {
       if (!frameRef.current || !heroRef.current) return;
 
-      gsap.fromTo(
-        frameRef.current,
-        { y: 44, scale: 0.965 },
-        {
-          y: 0,
-          scale: 1,
-          ease: 'none',
-          scrollTrigger: {
-            trigger: heroRef.current,
-            start: 'top top',
-            end: 'bottom top',
-            scrub: 0.55,
-            invalidateOnRefresh: true,
-          },
-        }
-      );
+      const mm = gsap.matchMedia();
+
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        gsap.fromTo(
+          frameRef.current,
+          { y: 40, scale: 0.968 },
+          {
+            y: 0,
+            scale: 1,
+            ease: 'none',
+            scrollTrigger: {
+              trigger: heroRef.current,
+              start: 'top top',
+              end: 'bottom top',
+              scrub: 0.55,
+              invalidateOnRefresh: true,
+            },
+          }
+        );
+      });
+
+      return () => mm.revert();
     },
     { scope: heroRef }
   );
+
+  const handleMobileLink = (id: string) => {
+    setDrawer(false);
+    window.setTimeout(() => onNavigate(id), 80);
+  };
 
   return (
     <>
@@ -91,33 +149,33 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           <button
             type="button"
             className="vs3-brand"
-            onClick={() => onNavigate('top')}
+            onClick={() => {
+              setDrawer(false);
+              onNavigate('top');
+            }}
             aria-label="VaultS3 home"
           >
-            <VaultS3Mark size={20} />
-            <span className="vs3-brand-name">VaultS3</span>
+            <BrandMark size={24} showWordmark />
             <span className="vs3-brand-ver">v2.0</span>
           </button>
 
           <nav className="vs3-nav-links" aria-label="Primary sections">
-            <button type="button" className="vs3-nav-link" onClick={() => onNavigate('pipeline')}>
-              Pipeline
-            </button>
-            <button type="button" className="vs3-nav-link" onClick={() => onNavigate('diff-preview')}>
-              Dry-Run Diff
-            </button>
-            <button type="button" className="vs3-nav-link" onClick={() => onNavigate('security')}>
-              Security
-            </button>
-            <button type="button" className="vs3-nav-link" onClick={() => onNavigate('pricing')}>
-              Pricing
-            </button>
+            {NAV_ITEMS.slice(0, 4).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="vs3-nav-link"
+                onClick={() => onNavigate(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
           </nav>
 
           <div className="vs3-nav-actions">
             <button
               type="button"
-              className="vs3-btn vs3-btn--ghost vs3-btn--icon"
+              className="vs3-btn vs3-btn--ghost vs3-btn--icon vs3-desktop-only"
               onClick={onToggleTheme}
               aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
               title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
@@ -126,15 +184,113 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             </button>
             <button
               type="button"
-              className="vs3-btn vs3-btn--primary"
+              className="vs3-btn vs3-btn--primary vs3-desktop-only"
               onClick={() => onOpenConsole('overview')}
             >
               <span>Open Console</span>
               <ArrowRight size={14} strokeWidth={1.75} />
             </button>
+
+            <button
+              type="button"
+              className="vs3-btn vs3-btn--ghost vs3-btn--icon vs3-mobile-only"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            >
+              {theme === 'dark' ? <Sun size={17} strokeWidth={1.5} /> : <Moon size={17} strokeWidth={1.5} />}
+            </button>
+            <button
+              type="button"
+              className="vs3-hamburger vs3-mobile-only"
+              onClick={() => setDrawer(!drawerOpen)}
+              aria-label={drawerOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={drawerOpen}
+              aria-controls="vs3-mobile-drawer"
+            >
+              {drawerOpen ? <X size={19} strokeWidth={1.5} /> : <Menu size={19} strokeWidth={1.5} />}
+            </button>
           </div>
         </div>
       </header>
+
+      {/* Mobile Navigation Drawer */}
+      <AnimatePresence>
+        {drawerOpen && (
+          <>
+            <motion.div
+              className="vs3-drawer-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2, ease: VAULT_EASE }}
+              onClick={() => setDrawer(false)}
+              aria-hidden="true"
+            />
+            <motion.nav
+              id="vs3-mobile-drawer"
+              className="vs3-drawer"
+              data-lenis-prevent
+              aria-label="Mobile navigation"
+              initial={{ opacity: 0, y: -12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.24, ease: VAULT_EASE }}
+            >
+              <div className="vs3-drawer-links">
+                {NAV_ITEMS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="vs3-drawer-link"
+                    onClick={() => handleMobileLink(item.id)}
+                  >
+                    <span className="vs3-drawer-link-title">{item.label}</span>
+                    <span className="vs3-drawer-link-meta">{item.meta}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="vs3-drawer-divider" />
+
+              <div className="vs3-drawer-controls">
+                <button
+                  type="button"
+                  className="vs3-drawer-theme-btn"
+                  onClick={onToggleTheme}
+                >
+                  <span>Appearance</span>
+                  <span className="vs3-drawer-theme-val">
+                    {theme === 'dark' ? (
+                      <>
+                        <Moon size={14} strokeWidth={1.5} />
+                        <span>Obsidian</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sun size={14} strokeWidth={1.5} />
+                        <span>Porcelain</span>
+                      </>
+                    )}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="vs3-btn vs3-btn--primary vs3-btn--lg"
+                  style={{ width: '100%' }}
+                  onClick={() => {
+                    setDrawer(false);
+                    onOpenConsole('overview');
+                  }}
+                >
+                  <span>Open Live Console</span>
+                  <ArrowRight size={15} strokeWidth={1.75} />
+                </button>
+              </div>
+            </motion.nav>
+          </>
+        )}
+      </AnimatePresence>
 
       <section id="top" ref={heroRef} className="vs3-hero">
         <div className="vs3-hero-dotgrid" aria-hidden="true" />
@@ -200,7 +356,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               className="vs3-hero-proofline"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              transition={{ duration: 0.5, delay: 0.26, ease: VAULT_EASE }}
+              transition={{ duration: 0.5, delay: 0.24, ease: VAULT_EASE }}
             >
               <span className="vs3-hero-proofitem">
                 <Lock size={13} strokeWidth={1.5} />
@@ -210,7 +366,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 <CheckCircle2 size={13} strokeWidth={1.5} />
                 Dry-run diff before every write
               </span>
-              <span className="vs3-hero-proofitem">
+              <span className="vs3-hero-proofitem vs3-desktop-only">
                 <span className="vs3-kbd">⌘K</span>
                 Command palette inside console
               </span>
@@ -322,6 +478,23 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Zero-Custody Trust Strip */}
+      <div className="vs3-trust-strip" role="region" aria-label="Security and architecture guarantees">
+        <div className="vs3-container">
+          <div className="vs3-trust-grid">
+            {TRUST_STRIP_ITEMS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <div key={item.label} className="vs3-trust-item">
+                  <Icon size={14} strokeWidth={1.5} className="vs3-trust-icon" />
+                  <span>{item.label}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
     </>
   );
 };

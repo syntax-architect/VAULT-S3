@@ -80,7 +80,7 @@ export const SnapshotBrowser: React.FC<SnapshotBrowserProps> = ({
       />
 
       <FadeRise className="split-layout">
-        {/* Left: Snapshot Timeline */}
+        {/* Snapshot Timeline (vertical desktop / horizontal scroll mobile) */}
         <div className="card">
           <div className="card-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
             <h2 className="card-title tabular">Snapshots ({filteredRuns.length})</h2>
@@ -132,7 +132,7 @@ export const SnapshotBrowser: React.FC<SnapshotBrowserProps> = ({
           </div>
         </div>
 
-        {/* Right: Manifest Summary + Expandable Inspector + Issues */}
+        {/* Manifest Summary + Expandable Inspector + Issues */}
         <div className="card">
           {manifest && (
             <>
@@ -161,14 +161,26 @@ export const SnapshotBrowser: React.FC<SnapshotBrowserProps> = ({
 
               <div
                 style={{
-                  padding: '8px 18px',
+                  padding: '8px 16px',
                   borderBottom: '1px solid var(--border-subtle)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
                 }}
               >
-                <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 11.5 }}>
+                <span
+                  className="mono"
+                  style={{
+                    color: 'var(--text-muted)',
+                    fontSize: 11.5,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    maxWidth: '100%',
+                  }}
+                >
                   {manifest.s3ManifestKey}
                 </span>
                 <button
@@ -194,7 +206,7 @@ export const SnapshotBrowser: React.FC<SnapshotBrowserProps> = ({
                       <div
                         style={{
                           display: 'grid',
-                          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
                           gap: 12,
                         }}
                       >
@@ -226,9 +238,9 @@ export const SnapshotBrowser: React.FC<SnapshotBrowserProps> = ({
             </>
           )}
 
-          {/* Filter Bar */}
-          <div className="card-header" style={{ gap: 10 }}>
-            <div className="input-icon-wrap" style={{ flex: 1, minWidth: 200 }}>
+          {/* Filter Bar with Horizontal Project Chips */}
+          <div className="card-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+            <div className="input-icon-wrap" style={{ width: '100%' }}>
               <span className="input-icon">
                 <Search size={15} strokeWidth={1.5} />
               </span>
@@ -240,23 +252,29 @@ export const SnapshotBrowser: React.FC<SnapshotBrowserProps> = ({
                 onChange={(e) => setQuery(e.target.value)}
               />
             </div>
-            <select
-              className="select"
-              style={{ width: 175 }}
-              aria-label="Filter by project"
-              value={projectFilter}
-              onChange={(e) => setProjectFilter(e.target.value)}
-            >
-              <option value="ALL">All projects</option>
+            <div className="filter-scroll" role="tablist" aria-label="Filter by project">
+              <button
+                type="button"
+                className={`chip-btn ${projectFilter === 'ALL' ? 'active' : ''}`}
+                onClick={() => setProjectFilter('ALL')}
+              >
+                All projects
+              </button>
               {(manifest?.projects ?? []).map((p) => (
-                <option key={p.key} value={p.key}>
-                  {p.key} — {p.name}
-                </option>
+                <button
+                  key={p.key}
+                  type="button"
+                  className={`chip-btn mono ${projectFilter === p.key ? 'active' : ''}`}
+                  onClick={() => setProjectFilter(p.key)}
+                >
+                  {p.key}
+                </button>
               ))}
-            </select>
+            </div>
           </div>
 
-          <div className="table-wrap">
+          {/* Desktop Table */}
+          <div className="desktop-table-only table-wrap">
             <table className="data-table">
               <thead>
                 <tr>
@@ -318,6 +336,53 @@ export const SnapshotBrowser: React.FC<SnapshotBrowserProps> = ({
                 )}
               </tbody>
             </table>
+          </div>
+
+          {/* Mobile Touch Cards */}
+          <div className="mobile-cards-only">
+            {loading ? (
+              <div className="empty-state">Streaming snapshot index…</div>
+            ) : issues.length === 0 ? (
+              <div className="empty-state">No matching issues found.</div>
+            ) : (
+              issues.map((issue) => (
+                <div key={issue.issueId} className="mobile-record-card">
+                  <div className="mobile-record-top">
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span className="mono" style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                          {issue.issueKey}
+                        </span>
+                        <span className="badge badge-neutral">{issue.issueType}</span>
+                      </div>
+                      <div style={{ fontSize: 13.5, color: 'var(--text-primary)', marginTop: 4 }}>
+                        {issue.summary}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mobile-record-meta">
+                    <span>{issue.status}</span>
+                    <span>
+                      {issue.assigneeName ?? 'Unassigned'}
+                      {!issue.assigneeActive && issue.assigneeName ? ' (deactivated)' : ''}
+                    </span>
+                    <span className="mono">
+                      {issue.commentsCount}c · {issue.attachmentsCount}a
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <ShaChip hash={manifest?.manifestSha256} length={6} />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-touch"
+                      onClick={() => onOpenRestoreIssue(selectedRunId, issue.issueKey)}
+                    >
+                      Restore
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </FadeRise>

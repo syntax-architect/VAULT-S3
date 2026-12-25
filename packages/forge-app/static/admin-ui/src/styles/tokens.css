@@ -1,4 +1,4 @@
-/* VaultS3 v2 Design Tokens — Obsidian Graphite (dark default) & Porcelain Slate (light) */
+/* VaultS3 v4 Design Tokens — Obsidian Graphite (dark default) & Porcelain Slate (light) */
 
 :root,
 [data-theme='dark'] {
@@ -39,6 +39,11 @@
   --diff-del-bg: rgba(239, 68, 68, 0.08);
   --diff-del-text: #fecaca;
 
+  --syn-keyword: #34d399;
+  --syn-key: #e4e4e7;
+  --syn-string: #7dd3fc;
+  --syn-comment: #71717a;
+
   --backdrop: rgba(4, 5, 7, 0.72);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.44);
@@ -54,8 +59,10 @@
 
   --ease-vault: cubic-bezier(0.22, 1, 0.36, 1);
 
-  --sidebar-width: 248px;
+  --sidebar-width: 252px;
   --topbar-height: 56px;
+  --mobile-header-height: 54px;
+  --bottom-nav-height: 62px;
 }
 
 [data-theme='light'] {
@@ -95,6 +102,11 @@
   --diff-add-text: #065f46;
   --diff-del-bg: rgba(185, 28, 28, 0.07);
   --diff-del-text: #991b1b;
+
+  --syn-keyword: #047857;
+  --syn-key: #111318;
+  --syn-string: #0369a1;
+  --syn-comment: #6b7280;
 
   --backdrop: rgba(17, 24, 39, 0.44);
   --shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.04);

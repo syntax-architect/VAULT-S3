@@ -5,11 +5,19 @@ import {
   alertChannelCreateSchema,
   buildCloudFormationLaunchUrl,
   buildProjectScopedJql,
+  clerkOrgIdSchema,
+  clerkUserIdSchema,
   createSha256Stream,
   decryptSecret,
   encryptSecret,
+  evaluateRoleChangeAllowed,
   generateExternalId,
+  getPermissionsForRole,
+  hasPermission,
   isSafeBoundedJql,
+  memberRoleUpdateSchema,
+  memberStatusUpdateSchema,
+  normalizeClerkOrgRole,
   restoreDryRunRequestSchema,
   restoreExecuteRequestSchema,
   scheduleUpdateSchema,
@@ -253,5 +261,82 @@ describe('@vaults3/shared validation schemas', () => {
         target: 'not-an-email',
       }).success
     ).toBe(false);
+  });
+});
+
+describe('@vaults3/shared Clerk B2B RBAC & schemas', () => {
+  it('maps Clerk v1/v2 roles fail-closed to viewer on unknown strings', () => {
+    expect(normalizeClerkOrgRole('org:owner')).toBe('owner');
+    expect(normalizeClerkOrgRole('org:admin')).toBe('admin');
+    expect(normalizeClerkOrgRole('org:member')).toBe('operator');
+    expect(normalizeClerkOrgRole('basic_member')).toBe('operator');
+    expect(normalizeClerkOrgRole('org:auditor')).toBe('viewer');
+    expect(normalizeClerkOrgRole('mystery_super_role')).toBe('viewer');
+    expect(normalizeClerkOrgRole(undefined)).toBe('viewer');
+  });
+
+  it('enforces least-privilege permission hierarchy and anti-escalation rules', () => {
+    expect(hasPermission('viewer', 'overview:read')).toBe(true);
+    expect(hasPermission('viewer', 'runs:trigger')).toBe(false);
+    expect(hasPermission('operator', 'runs:trigger')).toBe(true);
+    expect(hasPermission('operator', 'storage:manage')).toBe(false);
+    expect(hasPermission('admin', 'storage:manage')).toBe(true);
+    expect(hasPermission('admin', 'members:manage_owners')).toBe(false);
+    expect(hasPermission('owner', 'members:manage_owners')).toBe(true);
+    expect(getPermissionsForRole('owner').length).toBeGreaterThan(getPermissionsForRole('admin').length);
+
+    expect(
+      evaluateRoleChangeAllowed({
+        actorRole: 'admin',
+        actorMemberId: 'm1',
+        targetMemberId: 'm1',
+        targetCurrentRole: 'admin',
+        nextRole: 'owner',
+        activeOwnerCount: 1,
+      })
+    ).toMatchObject({ allowed: false, code: 'self_modification' });
+
+    expect(
+      evaluateRoleChangeAllowed({
+        actorRole: 'admin',
+        actorMemberId: 'm1',
+        targetMemberId: 'm2',
+        targetCurrentRole: 'viewer',
+        nextRole: 'owner',
+        activeOwnerCount: 1,
+      })
+    ).toMatchObject({ allowed: false, code: 'forbidden' });
+
+    expect(
+      evaluateRoleChangeAllowed({
+        actorRole: 'owner',
+        actorMemberId: 'm1',
+        targetMemberId: 'm2',
+        targetCurrentRole: 'owner',
+        nextRole: 'admin',
+        activeOwnerCount: 1,
+      })
+    ).toMatchObject({ allowed: false, code: 'last_owner' });
+
+    expect(
+      evaluateRoleChangeAllowed({
+        actorRole: 'owner',
+        actorMemberId: 'm1',
+        targetMemberId: 'm2',
+        targetCurrentRole: 'owner',
+        nextRole: 'admin',
+        activeOwnerCount: 2,
+      })
+    ).toEqual({ allowed: true });
+  });
+
+  it('validates Clerk IDs and strict member mutation schemas', () => {
+    expect(clerkOrgIdSchema.safeParse('org_2AbCdEf123').success).toBe(true);
+    expect(clerkOrgIdSchema.safeParse('tenant_123').success).toBe(false);
+    expect(clerkUserIdSchema.safeParse('user_2XyZ789').success).toBe(true);
+    expect(clerkUserIdSchema.safeParse('admin').success).toBe(false);
+    expect(memberRoleUpdateSchema.safeParse({ role: 'admin', extra: true }).success).toBe(false);
+    expect(memberStatusUpdateSchema.safeParse({ status: 'suspended', reason: 'left company' }).success).toBe(true);
+    expect(memberStatusUpdateSchema.safeParse({ status: 'deleted' }).success).toBe(false);
   });
 });

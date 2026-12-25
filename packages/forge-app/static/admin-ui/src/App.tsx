@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Bell,
   Cloud,
   Database,
   Globe,
@@ -8,8 +9,10 @@ import {
   LayoutDashboard,
   Menu,
   Moon,
+  Play,
   Search,
   Settings,
+  ShieldCheck,
   Sun,
   X,
 } from 'lucide-react';
@@ -25,13 +28,13 @@ import type {
   RestoreScopeType,
   StorageConnectionDto,
 } from './types';
+import { BrandIcon, BrandMark } from './components/BrandMark';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   FadeRise,
   SectionHeader,
   StatusDot,
   VAULT_EASE,
-  VaultMark,
 } from './components/MotionPrimitives';
 
 const loadOverviewModule = () =>
@@ -53,11 +56,14 @@ const RestoreDiffModal = lazy(() =>
 const SettingsAlerts = lazy(() =>
   import('./components/SettingsAlerts').then((m) => ({ default: m.SettingsAlerts }))
 );
+const AccessControlPanel = lazy(() =>
+  import('./components/AccessControlPanel').then((m) => ({ default: m.AccessControlPanel }))
+);
 const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
 );
 
-type TabKey = 'overview' | 'snapshots' | 'restore' | 'setup' | 'settings';
+type TabKey = 'overview' | 'snapshots' | 'restore' | 'setup' | 'settings' | 'access';
 type RouteMode = 'showcase' | 'console';
 type ThemeMode = 'dark' | 'light';
 
@@ -67,7 +73,16 @@ const TAB_LABELS: Record<TabKey, string> = {
   restore: 'Restore',
   setup: 'Storage setup',
   settings: 'Schedules & alerts',
+  access: 'Access & sessions',
 };
+
+const BOTTOM_NAV_ITEMS: Array<{ key: TabKey; label: string; icon: React.ReactNode }> = [
+  { key: 'overview', label: 'Overview', icon: <LayoutDashboard size={19} strokeWidth={1.6} /> },
+  { key: 'snapshots', label: 'Snapshots', icon: <Database size={19} strokeWidth={1.6} /> },
+  { key: 'restore', label: 'Restore', icon: <History size={19} strokeWidth={1.6} /> },
+  { key: 'setup', label: 'Setup', icon: <Cloud size={19} strokeWidth={1.6} /> },
+  { key: 'settings', label: 'Alerts', icon: <Bell size={19} strokeWidth={1.6} /> },
+];
 
 const ViewSkeleton: React.FC<{ variant?: 'overview' | 'panel' | 'showcase' }> = ({
   variant = 'panel',
@@ -78,7 +93,7 @@ const ViewSkeleton: React.FC<{ variant?: 'overview' | 'panel' | 'showcase' }> = 
         style={{
           minHeight: '100svh',
           background: 'var(--bg-canvas)',
-          padding: '28px',
+          padding: '28px 20px',
           display: 'flex',
           flexDirection: 'column',
           gap: 24,
@@ -89,9 +104,9 @@ const ViewSkeleton: React.FC<{ variant?: 'overview' | 'panel' | 'showcase' }> = 
         <div className="skeleton-line" style={{ height: 48, width: '100%', maxWidth: 1180, margin: '0 auto' }} />
         <div style={{ maxWidth: 1180, width: '100%', margin: '48px auto 0', display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="skeleton-line" style={{ height: 18, width: 220 }} />
-          <div className="skeleton-line" style={{ height: 56, width: '72%' }} />
-          <div className="skeleton-line" style={{ height: 22, width: '52%' }} />
-          <div className="skeleton-block" style={{ height: 280, marginTop: 24 }} />
+          <div className="skeleton-line" style={{ height: 52, width: '74%' }} />
+          <div className="skeleton-line" style={{ height: 22, width: '56%' }} />
+          <div className="skeleton-block" style={{ height: 260, marginTop: 20 }} />
         </div>
       </div>
     );
@@ -103,21 +118,17 @@ const ViewSkeleton: React.FC<{ variant?: 'overview' | 'panel' | 'showcase' }> = 
         <div className="skeleton-header">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div className="skeleton-line" style={{ height: 24, width: 140 }} />
-            <div className="skeleton-line" style={{ height: 14, width: 320, maxWidth: '70vw' }} />
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <div className="skeleton-line" style={{ height: 34, width: 108 }} />
-            <div className="skeleton-line" style={{ height: 34, width: 140 }} />
+            <div className="skeleton-line" style={{ height: 14, width: 280, maxWidth: '65vw' }} />
           </div>
         </div>
         <div className="skeleton-kpi-row">
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="skeleton-block" style={{ height: 102 }} />
+            <div key={i} className="skeleton-block" style={{ height: 96 }} />
           ))}
         </div>
         <div className="skeleton-chart-row">
-          <div className="skeleton-block" style={{ height: 286 }} />
-          <div className="skeleton-block" style={{ height: 286 }} />
+          <div className="skeleton-block" style={{ height: 260 }} />
+          <div className="skeleton-block" style={{ height: 260 }} />
         </div>
       </div>
     );
@@ -127,12 +138,12 @@ const ViewSkeleton: React.FC<{ variant?: 'overview' | 'panel' | 'showcase' }> = 
     <div className="skeleton-stack" aria-busy="true" aria-label="Loading view">
       <div className="skeleton-header">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div className="skeleton-line" style={{ height: 24, width: 180 }} />
-          <div className="skeleton-line" style={{ height: 14, width: 300, maxWidth: '70vw' }} />
+          <div className="skeleton-line" style={{ height: 24, width: 170 }} />
+          <div className="skeleton-line" style={{ height: 14, width: 260, maxWidth: '65vw' }} />
         </div>
       </div>
-      <div className="skeleton-block" style={{ height: 160 }} />
-      <div className="skeleton-block" style={{ height: 260 }} />
+      <div className="skeleton-block" style={{ height: 150 }} />
+      <div className="skeleton-block" style={{ height: 240 }} />
     </div>
   );
 };
@@ -161,7 +172,7 @@ export const App: React.FC = () => {
   const [theme, setTheme] = useState<ThemeMode>(() => readInitialTheme(isForge));
   const [route, setRoute] = useState<RouteMode>(() => readInitialRoute(isForge));
   const [tab, setTab] = useState<TabKey>('overview');
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [cmdkOpen, setCmdkOpen] = useState(false);
   const [cmdkMounted, setCmdkMounted] = useState(false);
 
@@ -191,7 +202,6 @@ export const App: React.FC = () => {
     void loadOverviewModule();
   }, []);
 
-  // Global Cmd/Ctrl+K shortcut (loads CommandPalette lazily on first trigger)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -204,7 +214,6 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Idle prefetch of Overview chunk when landing on Showcase so Console feels instant
   useEffect(() => {
     if (route !== 'showcase') {
       prefetchedOverviewRef.current = true;
@@ -222,7 +231,6 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [route, prefetchOverview]);
 
-  // Apply data-theme attribute & persist standalone choice
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     if (!isForge) {
@@ -234,7 +242,6 @@ export const App: React.FC = () => {
     }
   }, [theme, isForge]);
 
-  // Sync route with window.location.hash
   useEffect(() => {
     if (isForge) return;
     const onHash = () => {
@@ -250,7 +257,7 @@ export const App: React.FC = () => {
       if (next === 'console') prefetchOverview();
       if (nextTab) setTab(nextTab);
       setRoute(next);
-      setSidebarOpen(false);
+      setDrawerOpen(false);
       if (!isForge) {
         window.location.hash = next === 'console' ? '#/console' : '#/showcase';
         window.scrollTo({ top: 0, behavior: 'auto' });
@@ -263,12 +270,9 @@ export const App: React.FC = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  // Non-blocking refresh: keeps existing telemetry visible during updates
   const loadAll = useCallback(async (opts?: { silent?: boolean }) => {
     const showInitialLoader = !hasLoadedOnceRef.current && !opts?.silent;
-    if (showInitialLoader) {
-      setLoading(true);
-    }
+    if (showInitialLoader) setLoading(true);
     try {
       const [ov, links, conn, sched, al, rst] = await Promise.all([
         api.getOverview(),
@@ -288,9 +292,7 @@ export const App: React.FC = () => {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load VaultS3 status');
     } finally {
-      if (showInitialLoader) {
-        setLoading(false);
-      }
+      if (showInitialLoader) setLoading(false);
     }
   }, []);
 
@@ -356,6 +358,7 @@ export const App: React.FC = () => {
   const navConfig: Array<{ key: TabKey; label: string; icon: React.ReactNode }> = [
     { key: 'setup', label: 'Storage setup', icon: <Cloud size={16} strokeWidth={1.5} /> },
     { key: 'settings', label: 'Schedules & alerts', icon: <Settings size={16} strokeWidth={1.5} /> },
+    { key: 'access', label: 'Access & sessions', icon: <ShieldCheck size={16} strokeWidth={1.5} /> },
   ];
 
   return (
@@ -389,37 +392,16 @@ export const App: React.FC = () => {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.22, ease: VAULT_EASE }}
           >
-            {/* Mobile backdrop */}
-            <div
-              className={`sidebar-scrim ${sidebarOpen ? 'open' : ''}`}
-              onClick={() => setSidebarOpen(false)}
-              aria-hidden="true"
-            />
-
-            {/* Fixed 248px Sidebar */}
-            <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="VaultS3 navigation">
+            {/* Desktop Fixed 252px Sidebar */}
+            <aside className="sidebar" aria-label="VaultS3 navigation">
               <div className="sidebar-header">
                 <button
                   type="button"
                   className="brand-btn"
                   onClick={() => setTab('overview')}
                 >
-                  <span className="brand-mark-svg">
-                    <VaultMark size={14} />
-                  </span>
-                  <span className="brand-wordmark">VaultS3</span>
+                  <BrandMark size={24} showWordmark subtitle="Jira Cloud" />
                 </button>
-                {sidebarOpen && (
-                  <button
-                    type="button"
-                    className="btn-icon"
-                    style={{ width: 28, height: 28 }}
-                    onClick={() => setSidebarOpen(false)}
-                    aria-label="Close sidebar"
-                  >
-                    <X size={15} strokeWidth={1.5} />
-                  </button>
-                )}
               </div>
 
               <button
@@ -443,10 +425,7 @@ export const App: React.FC = () => {
                         key={item.key}
                         type="button"
                         className={`sidebar-link ${tab === item.key ? 'active' : ''}`}
-                        onClick={() => {
-                          setTab(item.key);
-                          setSidebarOpen(false);
-                        }}
+                        onClick={() => setTab(item.key)}
                       >
                         {tab === item.key && (
                           <motion.span
@@ -470,10 +449,7 @@ export const App: React.FC = () => {
                         key={item.key}
                         type="button"
                         className={`sidebar-link ${tab === item.key ? 'active' : ''}`}
-                        onClick={() => {
-                          setTab(item.key);
-                          setSidebarOpen(false);
-                        }}
+                        onClick={() => setTab(item.key)}
                       >
                         {tab === item.key && (
                           <motion.span
@@ -528,40 +504,24 @@ export const App: React.FC = () => {
               </div>
             </aside>
 
-            {/* Main Content */}
+            {/* Main Content Wrap */}
             <div className="console-main-wrap">
+              {/* Desktop 56px Topbar */}
               <header className="topbar">
                 <div className="topbar-left">
-                  <button
-                    type="button"
-                    className="btn-icon mobile-menu-btn"
-                    onClick={() => setSidebarOpen(true)}
-                    aria-label="Open navigation menu"
-                  >
-                    <Menu size={16} strokeWidth={1.5} />
-                  </button>
                   <div className="breadcrumb">
                     <span>VaultS3</span>
                     <span style={{ color: 'var(--border-strong)' }}>/</span>
                     <strong>{TAB_LABELS[tab]}</strong>
                   </div>
+                  {mode === 'demo' && <span className="preview-chip">Preview mode</span>}
                 </div>
 
                 <div className="topbar-right">
-                  {mode === 'demo' && <span className="preview-chip">Preview mode</span>}
-                  <span className="tenant-chip mono" title={overview?.tenant.cloudId ?? ''}>
-                    <StatusDot tone="ok" />
+                  <span className="sync-pill mono" title={overview?.tenant.cloudId ?? ''}>
+                    <StatusDot tone={overview?.activeAnomaly?.triggered ? 'danger' : 'ok'} />
                     {tenantHost}
                   </span>
-                  <button
-                    type="button"
-                    className="btn-icon"
-                    onClick={handleOpenCmdk}
-                    title="Command palette (⌘K)"
-                    aria-label="Open command palette"
-                  >
-                    <Search size={15} strokeWidth={1.5} />
-                  </button>
                   <button
                     type="button"
                     className="btn-icon"
@@ -574,6 +534,60 @@ export const App: React.FC = () => {
                     ) : (
                       <Moon size={15} strokeWidth={1.5} />
                     )}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={handleRunBackup}
+                    disabled={runningBackup || !overview?.storageConnected}
+                  >
+                    <Play size={13} strokeWidth={1.7} />
+                    {runningBackup ? 'Running…' : 'Run backup'}
+                  </button>
+                </div>
+              </header>
+
+              {/* Mobile Sticky Top Header (< 1024px) */}
+              <header className="mobile-header">
+                <div className="mobile-header-left">
+                  <button
+                    type="button"
+                    className="brand-btn"
+                    onClick={() => setTab('overview')}
+                    aria-label="VaultS3 overview"
+                  >
+                    <BrandIcon size={24} />
+                  </button>
+                  <span className="mobile-header-title">{TAB_LABELS[tab]}</span>
+                </div>
+                <div className="mobile-header-actions">
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    onClick={handleOpenCmdk}
+                    aria-label="Quick search"
+                  >
+                    <Search size={15} strokeWidth={1.6} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    onClick={toggleTheme}
+                    aria-label="Toggle color theme"
+                  >
+                    {theme === 'dark' ? (
+                      <Sun size={15} strokeWidth={1.6} />
+                    ) : (
+                      <Moon size={15} strokeWidth={1.6} />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    onClick={() => setDrawerOpen(true)}
+                    aria-label="Open tenant drawer"
+                  >
+                    <Menu size={16} strokeWidth={1.6} />
                   </button>
                 </div>
               </header>
@@ -595,6 +609,8 @@ export const App: React.FC = () => {
                             loading={loading}
                             runningBackup={runningBackup}
                             downloadingPdf={downloadingPdf}
+                            noDeleteConfirmed={Boolean(connection?.noDeleteConfirmed)}
+                            scheduleEnabled={schedule?.enabled ?? true}
                             onRunBackup={handleRunBackup}
                             onDownloadPdf={handleDownloadPdf}
                             onOpenSnapshots={(runId) => {
@@ -603,6 +619,7 @@ export const App: React.FC = () => {
                             }}
                             onOpenRestore={(runId) => openRestoreModal(runId, { scope: 'single_issue' })}
                             onOpenSetup={() => setTab('setup')}
+                            onOpenSettings={() => setTab('settings')}
                           />
                         </Suspense>
                       )}
@@ -637,7 +654,7 @@ export const App: React.FC = () => {
                               </p>
                               <button
                                 type="button"
-                                className="btn btn-primary btn-sm"
+                                className="btn btn-primary btn-touch"
                                 style={{ alignSelf: 'flex-start' }}
                                 onClick={() =>
                                   openRestoreModal(overview?.recentRuns[0]?.id ?? '', {
@@ -659,7 +676,7 @@ export const App: React.FC = () => {
                               </p>
                               <button
                                 type="button"
-                                className="btn btn-secondary btn-sm"
+                                className="btn btn-secondary btn-touch"
                                 style={{ alignSelf: 'flex-start' }}
                                 onClick={() =>
                                   openRestoreModal(overview?.recentRuns[0]?.id ?? '', {
@@ -680,7 +697,7 @@ export const App: React.FC = () => {
                               </p>
                               <button
                                 type="button"
-                                className="btn btn-secondary btn-sm"
+                                className="btn btn-secondary btn-touch"
                                 style={{ alignSelf: 'flex-start' }}
                                 onClick={() =>
                                   openRestoreModal(overview?.recentRuns[0]?.id ?? '', {
@@ -697,7 +714,7 @@ export const App: React.FC = () => {
                             <div className="card-header">
                               <h2 className="card-title">Restore audit history</h2>
                             </div>
-                            <div className="table-wrap">
+                            <div className="desktop-table-only table-wrap">
                               <table className="data-table">
                                 <thead>
                                   <tr>
@@ -742,6 +759,35 @@ export const App: React.FC = () => {
                                   )}
                                 </tbody>
                               </table>
+                            </div>
+
+                            <div className="mobile-cards-only">
+                              {restores.length === 0 ? (
+                                <div className="empty-state">No restore jobs executed yet.</div>
+                              ) : (
+                                restores.map((r) => (
+                                  <div key={r.id} className="mobile-record-card">
+                                    <div className="mobile-record-top">
+                                      <span className="mono" style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                                        {r.id}
+                                      </span>
+                                      <span className="badge badge-accent">{r.status}</span>
+                                    </div>
+                                    <div className="mobile-record-meta">
+                                      <span style={{ textTransform: 'capitalize' }}>
+                                        {r.scopeType.replace('_', ' ')}
+                                      </span>
+                                      {r.targetProjectKey && <span className="mono">{r.targetProjectKey}</span>}
+                                      <span className="mono">
+                                        {r.itemsRestored} ok / {r.itemsFailed} err
+                                      </span>
+                                      <span className="mono">
+                                        {(r.completedAt ?? r.createdAt).slice(0, 16).replace('T', ' ')}
+                                      </span>
+                                    </div>
+                                  </div>
+                                ))
+                              )}
                             </div>
                           </FadeRise>
                         </div>
@@ -797,11 +843,141 @@ export const App: React.FC = () => {
                           />
                         </Suspense>
                       )}
+
+                      {tab === 'access' && (
+                        <Suspense fallback={<ViewSkeleton variant="panel" />}>
+                          <AccessControlPanel />
+                        </Suspense>
+                      )}
                     </motion.div>
                   </AnimatePresence>
                 </ErrorBoundary>
               </main>
+
+              {/* Mobile Ergonomic Bottom Tab Bar (< 1024px) */}
+              <nav className="bottom-nav" aria-label="Mobile navigation">
+                {BOTTOM_NAV_ITEMS.map((item) => {
+                  const active = tab === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      className={`bottom-nav-btn ${active ? 'active' : ''}`}
+                      onClick={() => setTab(item.key)}
+                      aria-current={active ? 'page' : undefined}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="bottom-nav-indicator"
+                          className="bottom-nav-indicator"
+                          transition={{ duration: 0.22, ease: VAULT_EASE }}
+                        />
+                      )}
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
             </div>
+
+            {/* Mobile Slide-Over Tenant Drawer */}
+            <AnimatePresence>
+              {drawerOpen && (
+                <>
+                  <motion.div
+                    className="drawer-scrim"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.18, ease: VAULT_EASE }}
+                    onClick={() => setDrawerOpen(false)}
+                  />
+                  <motion.aside
+                    className="mobile-drawer"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Tenant details"
+                    initial={{ x: '100%' }}
+                    animate={{ x: 0 }}
+                    exit={{ x: '100%' }}
+                    transition={{ duration: 0.24, ease: VAULT_EASE }}
+                    data-lenis-prevent
+                  >
+                    <div className="mobile-drawer-head">
+                      <BrandMark size={22} showWordmark />
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        onClick={() => setDrawerOpen(false)}
+                        aria-label="Close drawer"
+                      >
+                        <X size={16} strokeWidth={1.6} />
+                      </button>
+                    </div>
+                    <div className="mobile-drawer-body" data-lenis-prevent>
+                      {mode === 'demo' && (
+                        <span className="preview-chip" style={{ alignSelf: 'flex-start' }}>
+                          Preview mode
+                        </span>
+                      )}
+
+                      <div className="drawer-meta-card">
+                        <div className="drawer-meta-row">
+                          <span>Jira site</span>
+                          <strong className="mono">{tenantHost}</strong>
+                        </div>
+                        <div className="drawer-meta-row">
+                          <span>Plan tier</span>
+                          <strong style={{ textTransform: 'capitalize' }}>
+                            {overview?.tenant.planTier ?? 'standard'} · {overview?.tenant.licensedUsers ?? 0}u
+                          </strong>
+                        </div>
+                        <div className="drawer-meta-row">
+                          <span>Zero-custody bucket</span>
+                          <strong className="mono">{overview?.storageBucket ?? 'Pending'}</strong>
+                        </div>
+                        <div className="drawer-meta-row">
+                          <span>No-Delete IAM</span>
+                          <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <StatusDot tone={connection?.noDeleteConfirmed ? 'ok' : 'warning'} />
+                            {connection?.noDeleteConfirmed ? 'Verified' : 'Pending'}
+                          </strong>
+                        </div>
+                        <div className="drawer-meta-row">
+                          <span>Alert channels</span>
+                          <strong className="mono">{alerts.length}</strong>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-touch"
+                        onClick={() => {
+                          setDrawerOpen(false);
+                          void handleRunBackup();
+                        }}
+                        disabled={runningBackup || !overview?.storageConnected}
+                      >
+                        <Play size={14} strokeWidth={1.7} />
+                        {runningBackup ? 'Running…' : 'Run backup now'}
+                      </button>
+
+                      {!isForge && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-touch"
+                          onClick={() => navigateRoute('showcase')}
+                        >
+                          <Globe size={15} strokeWidth={1.6} />
+                          View product showcase
+                        </button>
+                      )}
+                    </div>
+                  </motion.aside>
+                </>
+              )}
+            </AnimatePresence>
           </motion.div>
         )}
       </AnimatePresence>

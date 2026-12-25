@@ -70,11 +70,24 @@ async function forwardJson<T = unknown>(
   return response.json<T>();
 }
 
+const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
 function encodePathSegment(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !value.trim()) {
+  if (typeof value !== 'string') {
     throw new Error(`Invalid or missing ${label}`);
   }
-  return encodeURIComponent(value.trim());
+  const trimmed = value.trim();
+  if (!trimmed || !SAFE_ID_RE.test(trimmed)) {
+    throw new Error(`Invalid ${label} format`);
+  }
+  return encodeURIComponent(trimmed);
+}
+
+function sanitizePdfFilename(raw: string | undefined): string {
+  const fallback = `vaults3-soc2-verification-${new Date().toISOString().slice(0, 10)}.pdf`;
+  if (!raw) return fallback;
+  const cleaned = raw.replace(/[^A-Za-z0-9._-]/g, '-').replace(/\.{2,}/g, '.').slice(0, 128);
+  return cleaned.length > 0 ? cleaned : fallback;
 }
 
 const resolver = new ForgeResolver();
@@ -212,9 +225,9 @@ resolver.define('downloadSoc2Pdf', async ({ context }) => {
   }
 
   const buffer = Buffer.from(await response.arrayBuffer());
-  const filename =
-    response.headers.get('content-disposition')?.match(/filename="?([^"]+)"?/i)?.[1] ??
-    `vaults3-soc2-verification-${new Date().toISOString().slice(0, 10)}.pdf`;
+  const rawFilename =
+    response.headers.get('content-disposition')?.match(/filename="?([^"]+)"?/i)?.[1];
+  const filename = sanitizePdfFilename(rawFilename);
 
   return {
     filename,

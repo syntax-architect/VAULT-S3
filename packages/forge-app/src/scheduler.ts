@@ -52,20 +52,24 @@ function shouldRequestRun(schedule: ScheduleEvaluationResult | null, nowUtc: Dat
   const hourUtc = nowUtc.getUTCHours();
   const dayUtc = nowUtc.getUTCDay();
 
-  if (dowField !== '*' && Number(dowField) !== dayUtc) {
-    return false;
+  if (dowField && dowField !== '*') {
+    const dow = Number.parseInt(dowField, 10);
+    if (!Number.isInteger(dow) || dow < 0 || dow > 7 || (dow % 7) !== dayUtc) {
+      return false;
+    }
   }
 
   if (hourField === '*') {
     return true;
   }
 
-  if (hourField.startsWith('*/')) {
-    const step = Number(hourField.slice(2));
-    return Number.isFinite(step) && step > 0 ? hourUtc % step === 0 : true;
+  if (hourField?.startsWith('*/')) {
+    const step = Number.parseInt(hourField.slice(2), 10);
+    return Number.isInteger(step) && step > 0 ? hourUtc % step === 0 : true;
   }
 
-  return Number(hourField) === hourUtc;
+  const targetHour = hourField ? Number.parseInt(hourField, 10) : Number.NaN;
+  return Number.isInteger(targetHour) && targetHour >= 0 && targetHour <= 23 && targetHour === hourUtc;
 }
 
 export async function run(event: SchedulerEvent, contextArg?: ForgeContext): Promise<{

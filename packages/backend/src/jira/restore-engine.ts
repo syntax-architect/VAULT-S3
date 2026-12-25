@@ -52,11 +52,13 @@ interface LoadedSnapshot {
   attachmentsByIssueKey: Map<string, AttachmentIndexEntry[]>;
 }
 
+const MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024; // 64 MB gzip-bomb guard
+
 function parseJsonlGz<T>(buf: Buffer): T[] {
   if (buf.byteLength === 0) {
     return [];
   }
-  const text = gunzipSync(buf).toString('utf8').trim();
+  const text = gunzipSync(buf, { maxOutputLength: MAX_DECOMPRESSED_BYTES }).toString('utf8').trim();
   if (!text) {
     return [];
   }

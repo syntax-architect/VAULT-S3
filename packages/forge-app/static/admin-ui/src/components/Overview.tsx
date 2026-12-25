@@ -36,11 +36,14 @@ interface OverviewProps {
   loading: boolean;
   runningBackup: boolean;
   downloadingPdf: boolean;
+  noDeleteConfirmed?: boolean;
+  scheduleEnabled?: boolean;
   onRunBackup: () => void;
   onDownloadPdf: () => void;
   onOpenRestore: (runId: string) => void;
   onOpenSnapshots: (runId: string) => void;
   onOpenSetup: () => void;
+  onOpenSettings: () => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -89,11 +92,14 @@ export const Overview: React.FC<OverviewProps> = ({
   loading,
   runningBackup,
   downloadingPdf,
+  noDeleteConfirmed = false,
+  scheduleEnabled = true,
   onRunBackup,
   onDownloadPdf,
   onOpenRestore,
   onOpenSnapshots,
   onOpenSetup,
+  onOpenSettings,
 }) => {
   const areaData = useMemo(() => {
     if (!data) return [];
@@ -166,6 +172,36 @@ export const Overview: React.FC<OverviewProps> = ({
           </>
         }
       />
+
+      {/* Readiness / Trust Strip linking straight to owning views */}
+      <FadeRise>
+        <div className="trust-strip" role="region" aria-label="Security readiness status">
+          <button type="button" className="trust-pill" onClick={onOpenSetup}>
+            <StatusDot tone={data.storageConnected ? 'ok' : 'warning'} />
+            <span>Storage:</span>
+            <strong>{data.storageConnected ? 'Connected' : 'Pending'}</strong>
+          </button>
+          <button type="button" className="trust-pill" onClick={onOpenSetup}>
+            <StatusDot tone={noDeleteConfirmed ? 'ok' : 'warning'} />
+            <span>No-Delete IAM:</span>
+            <strong>{noDeleteConfirmed ? 'Verified' : 'Unverified'}</strong>
+          </button>
+          <button type="button" className="trust-pill" onClick={onOpenSettings}>
+            <StatusDot tone={scheduleEnabled ? 'ok' : 'muted'} />
+            <span>Schedule:</span>
+            <strong>{scheduleEnabled ? 'Active' : 'Paused'}</strong>
+          </button>
+          <button
+            type="button"
+            className="trust-pill tabular"
+            onClick={() => last && onOpenRestore(last.id)}
+          >
+            <StatusDot tone={data.lastRestoreTestAt ? 'ok' : 'muted'} />
+            <span>Last restore test:</span>
+            <strong>{formatRelative(data.lastRestoreTestAt)}</strong>
+          </button>
+        </div>
+      </FadeRise>
 
       {!data.storageConnected && (
         <FadeRise>
@@ -273,11 +309,11 @@ export const Overview: React.FC<OverviewProps> = ({
 
       {/* Asymmetric Grid: Hero AreaChart + Ranked Project Ledger */}
       <div className="overview-grid">
-        <FadeRise delay={0.06} className="card">
+        <FadeRise delay={0.05} className="card">
           <div className="card-header">
             <div>
               <h2 className="card-title">Protected issues (30 days)</h2>
-              <p className="card-desc">Daily snapshot totals captured via Enhanced JQL + bulkfetch.</p>
+              <p className="card-desc">Daily snapshot totals via Enhanced JQL + bulkfetch.</p>
             </div>
             <span className="badge badge-accent tabular">
               {data.health30DayPct.toFixed(1)}% SLA
@@ -292,11 +328,7 @@ export const Overview: React.FC<OverviewProps> = ({
                     <stop offset="100%" stopColor="var(--accent)" stopOpacity={0.01} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid
-                  vertical={false}
-                  stroke="var(--border-subtle)"
-                  strokeDasharray="3 3"
-                />
+                <CartesianGrid vertical={false} stroke="var(--border-subtle)" strokeDasharray="3 3" />
                 <XAxis
                   dataKey="date"
                   tick={{ fill: 'var(--text-muted)', fontSize: 11, fontFamily: 'var(--font-mono)' }}
@@ -308,7 +340,7 @@ export const Overview: React.FC<OverviewProps> = ({
                   tick={{ fill: 'var(--text-muted)', fontSize: 11, fontFamily: 'var(--font-mono)' }}
                   axisLine={false}
                   tickLine={false}
-                  width={48}
+                  width={46}
                   domain={['dataMin - 150', 'dataMax + 150']}
                 />
                 <Tooltip
@@ -348,7 +380,7 @@ export const Overview: React.FC<OverviewProps> = ({
           </div>
         </FadeRise>
 
-        <FadeRise delay={0.1} className="card">
+        <FadeRise delay={0.08} className="card">
           <div className="card-header">
             <div>
               <h2 className="card-title">Project snapshot ledger</h2>
@@ -385,13 +417,13 @@ export const Overview: React.FC<OverviewProps> = ({
         </FadeRise>
       </div>
 
-      {/* Secondary Compact BarChart: New vs Deduplicated Attachments */}
-      <FadeRise delay={0.12} className="card">
+      {/* Secondary Compact BarChart */}
+      <FadeRise delay={0.1} className="card">
         <div className="card-header">
           <div>
             <h2 className="card-title">Attachment deduplication activity</h2>
             <p className="card-desc">
-              New blobs uploaded vs. reused SHA-256 blobs (reused scaled per 100 files for visibility).
+              New blobs uploaded vs. reused SHA-256 blobs (reused scaled ×100).
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: 12, color: 'var(--text-muted)' }}>
@@ -401,7 +433,7 @@ export const Overview: React.FC<OverviewProps> = ({
             </span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <span style={{ width: 8, height: 8, borderRadius: 2, background: 'var(--series-secondary)' }} />
-              New uploaded
+              New
             </span>
           </div>
         </div>
@@ -419,7 +451,7 @@ export const Overview: React.FC<OverviewProps> = ({
                 tick={{ fill: 'var(--text-muted)', fontSize: 11, fontFamily: 'var(--font-mono)' }}
                 axisLine={false}
                 tickLine={false}
-                width={42}
+                width={40}
               />
               <Tooltip
                 cursor={{ fill: 'var(--bg-hover)' }}
@@ -448,27 +480,28 @@ export const Overview: React.FC<OverviewProps> = ({
         </div>
       </FadeRise>
 
-      {/* Recent Snapshots Table */}
-      <FadeRise delay={0.14} className="card">
+      {/* Recent Snapshots: Dense Desktop Table + Touch-Friendly Mobile Cards */}
+      <FadeRise delay={0.12} className="card">
         <div className="card-header">
           <div>
             <h2 className="card-title">Recent snapshots</h2>
             <p className="card-desc">Portable JSONL archives verified by content-addressed SHA-256 digests.</p>
           </div>
           <span className="mono" style={{ color: 'var(--text-muted)' }}>
-            Last restore test: {formatRelative(data.lastRestoreTestAt)}
+            {data.recentRuns.length} runs shown
           </span>
         </div>
-        <div className="table-wrap">
+
+        <div className="desktop-table-only table-wrap">
           <table className="data-table">
             <thead>
               <tr>
                 <th>Timestamp (UTC)</th>
                 <th>Trigger</th>
                 <th>Status</th>
-                <th>Issues</th>
-                <th>New / Dedup</th>
-                <th>Uploaded</th>
+                <th style={{ textAlign: 'right' }}>Issues</th>
+                <th style={{ textAlign: 'right' }}>New / Dedup</th>
+                <th style={{ textAlign: 'right' }}>Uploaded</th>
                 <th>Manifest digest</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
@@ -491,14 +524,14 @@ export const Overview: React.FC<OverviewProps> = ({
                       {run.anomalyTriggered && <span className="badge badge-danger">Anomaly</span>}
                     </div>
                   </td>
-                  <td className="mono">{run.issuesCount.toLocaleString()}</td>
-                  <td className="mono">
+                  <td className="mono" style={{ textAlign: 'right' }}>{run.issuesCount.toLocaleString()}</td>
+                  <td className="mono" style={{ textAlign: 'right' }}>
                     {run.attachmentsNewCount.toLocaleString()} /{' '}
                     <span style={{ color: 'var(--accent)' }}>
                       {run.attachmentsDedupedCount.toLocaleString()}
                     </span>
                   </td>
-                  <td className="mono">{formatBytes(run.bytesUploaded)}</td>
+                  <td className="mono" style={{ textAlign: 'right' }}>{formatBytes(run.bytesUploaded)}</td>
                   <td>
                     <ShaChip hash={run.manifestSha256} length={8} />
                   </td>
@@ -524,6 +557,51 @@ export const Overview: React.FC<OverviewProps> = ({
               ))}
             </tbody>
           </table>
+        </div>
+
+        <div className="mobile-cards-only">
+          {data.recentRuns.map((run) => (
+            <div key={run.id} className="mobile-record-card">
+              <div className="mobile-record-top">
+                <div>
+                  <div className="mono" style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                    {run.createdAt.slice(0, 10)} {run.createdAt.slice(11, 16)} UTC
+                  </div>
+                  <div className="mobile-record-meta tabular" style={{ marginTop: 4 }}>
+                    <span>{run.issuesCount.toLocaleString()} issues</span>
+                    <span>{formatBytes(run.bytesUploaded)}</span>
+                    <span style={{ textTransform: 'capitalize' }}>{run.triggerType}</span>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+                  {statusBadge(run.status)}
+                  {run.anomalyTriggered && <span className="badge badge-danger">Anomaly</span>}
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <ShaChip hash={run.manifestSha256} length={8} />
+                <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  {run.attachmentsNewCount} new / {run.attachmentsDedupedCount} dedup
+                </span>
+              </div>
+              <div className="mobile-record-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-touch"
+                  onClick={() => onOpenSnapshots(run.id)}
+                >
+                  Browse
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-touch"
+                  onClick={() => onOpenRestore(run.id)}
+                >
+                  Restore
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       </FadeRise>
     </div>

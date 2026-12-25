@@ -61,6 +61,41 @@ const PROVIDERS: Array<{ id: StorageProvider; name: string; badge: string; desc:
   },
 ];
 
+function renderTintedTerraform(snippet: string): React.ReactNode {
+  return snippet.split('\n').map((line, i) => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('#')) {
+      return (
+        <div key={i} className="syn-cmt">
+          {line || ' '}
+        </div>
+      );
+    }
+    const blockMatch = line.match(/^(\s*)(module|output|resource|variable)\b(.*)$/);
+    if (blockMatch) {
+      return (
+        <div key={i}>
+          {blockMatch[1]}
+          <span className="syn-kw">{blockMatch[2]}</span>
+          <span className="syn-str">{blockMatch[3]}</span>
+        </div>
+      );
+    }
+    const kvMatch = line.match(/^(\s*)([a-z0-9_]+)(\s*=\s*)(.*)$/);
+    if (kvMatch) {
+      return (
+        <div key={i}>
+          {kvMatch[1]}
+          <span className="syn-key">{kvMatch[2]}</span>
+          {kvMatch[3]}
+          <span className={kvMatch[4].startsWith('"') ? 'syn-str' : ''}>{kvMatch[4]}</span>
+        </div>
+      );
+    }
+    return <div key={i}>{line || ' '}</div>;
+  });
+}
+
 export const SetupWizard: React.FC<SetupWizardProps> = ({
   onboarding,
   connection,
@@ -174,6 +209,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
     }
   };
 
+  const progressPct = step === 1 ? 33.3 : step === 2 ? 66.6 : 100;
+
   return (
     <div className="stack">
       <SectionHeader
@@ -189,26 +226,36 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
         }
       />
 
-      {/* Stepper */}
-      <div className="stepper" role="tablist" aria-label="Onboarding steps">
-        {[
-          { num: 1 as const, label: 'Provision bucket & role', done: step > 1 },
-          { num: 2 as const, label: 'Verify safeguards', done: allChecksPassed && step !== 2 },
-          { num: 3 as const, label: 'Run first backup', done: false },
-        ].map((s) => (
-          <button
-            key={s.num}
-            type="button"
-            className={`step-pill ${step === s.num ? 'active' : s.done ? 'done' : ''}`}
-            onClick={() => setStep(s.num)}
-          >
-            <span className="step-num">{s.done ? <Check size={11} strokeWidth={2.2} /> : s.num}</span>
-            {s.label}
-          </button>
-        ))}
+      {/* Stepper with animated progress rail */}
+      <div className="stepper-wrap">
+        <div className="stepper-rail" aria-hidden="true">
+          <motion.div
+            className="stepper-rail-fill"
+            initial={false}
+            animate={{ width: `${progressPct}%` }}
+            transition={{ duration: 0.32, ease: VAULT_EASE }}
+          />
+        </div>
+        <div className="stepper" role="tablist" aria-label="Onboarding steps">
+          {[
+            { num: 1 as const, label: 'Provision bucket & role', done: step > 1 },
+            { num: 2 as const, label: 'Verify safeguards', done: allChecksPassed && step !== 2 },
+            { num: 3 as const, label: 'Run first backup', done: false },
+          ].map((s) => (
+            <button
+              key={s.num}
+              type="button"
+              className={`step-pill ${step === s.num ? 'active' : s.done ? 'done' : ''}`}
+              onClick={() => setStep(s.num)}
+            >
+              <span className="step-num">{s.done ? <Check size={11} strokeWidth={2.2} /> : s.num}</span>
+              {s.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* Provider Selector with layoutId indicator */}
+      {/* Provider Selector */}
       <FadeRise className="card card-pad">
         <div
           style={{
@@ -368,7 +415,11 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                         {copiedTf ? 'Copied' : 'Copy'}
                       </button>
                     </div>
-                    <pre>{onboarding?.terraformSnippet ?? '# Loading Terraform module…'}</pre>
+                    <pre>
+                      {onboarding?.terraformSnippet
+                        ? renderTintedTerraform(onboarding.terraformSnippet)
+                        : '# Loading Terraform module…'}
+                    </pre>
                   </div>
                 </>
               ) : (
@@ -395,7 +446,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
               <div>
                 <h2 className="card-title">Step 2 — Verify bucket safeguards</h2>
                 <p className="card-desc">
-                  Runs live checks for encryption, versioning, write access, and no-delete IAM enforcement.
+                  Live checks for encryption, versioning, write access, and no-delete IAM enforcement.
                 </p>
               </div>
             </div>
@@ -562,14 +613,14 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                 <button type="button" className="btn btn-ghost" onClick={() => setStep(1)}>
                   Back to step 1
                 </button>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button type="submit" className="btn btn-primary" disabled={verifying}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button type="submit" className="btn btn-primary btn-touch" disabled={verifying}>
                     <ShieldCheck size={15} strokeWidth={1.6} />
                     {verifying ? 'Verifying…' : 'Verify connection'}
                   </button>
                   {allChecksPassed && (
-                    <button type="button" className="btn btn-secondary" onClick={() => setStep(3)}>
-                      Continue to first backup
+                    <button type="button" className="btn btn-secondary btn-touch" onClick={() => setStep(3)}>
+                      Continue
                     </button>
                   )}
                 </div>
@@ -615,7 +666,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                   <Play size={15} strokeWidth={1.6} />
                   {backingUp ? 'Running snapshot…' : 'Run first backup'}
                 </button>
-                <button type="button" className="btn btn-secondary" onClick={() => setStep(2)}>
+                <button type="button" className="btn btn-secondary btn-lg" onClick={() => setStep(2)}>
                   Edit connection
                 </button>
               </div>

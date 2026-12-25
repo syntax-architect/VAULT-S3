@@ -233,8 +233,9 @@ export async function processBackupRunJob(
       : evaluateAnomalyGuard(previousMetrics, currentMetrics, thresholdPct);
 
     const completedAt = new Date().toISOString();
+    const finalStatus = result.status === 'partial' ? 'partial' : 'completed';
     const updatedRun = await repository.updateBackupRun(payload.tenantId, payload.runId, {
-      status: 'completed',
+      status: finalStatus,
       s3ManifestKey: result.manifestKey,
       manifestSha256: result.manifestSha256,
       projectsCount: result.projectsCount,
@@ -243,18 +244,23 @@ export async function processBackupRunJob(
       attachmentsDedupedCount: result.attachmentsDedupedCount,
       bytesUploaded: result.bytesUploaded,
       anomalyTriggered: anomaly.triggered,
+      errorSummary:
+        finalStatus === 'partial'
+          ? `${result.warningsCount} item warning(s) occurred during snapshot.`
+          : null,
       checkpointJson: result.checkpoint,
       completedAt
     });
 
     await repository.appendAuditLog(payload.tenantId, {
       actorAccountId: payload.actorAccountId,
-      action: 'backup.completed',
+      action: finalStatus === 'partial' ? 'backup.completed_partial' : 'backup.completed',
       resourceType: 'backup',
       resourceId: payload.runId,
       details: {
         issuesCount: result.issuesCount,
         projectsCount: result.projectsCount,
+        warningsCount: result.warningsCount,
         anomalyTriggered: anomaly.triggered
       }
     });
@@ -272,6 +278,24 @@ export async function processBackupRunJob(
           metadata: {
             thresholdPct: anomaly.thresholdPct,
             dropsCount: anomaly.drops.length
+          },
+          occurredAt: completedAt
+        }
+      });
+    } else if (finalStatus === 'partial') {
+      await processAlertDispatchJob(deps, {
+        tenantId: payload.tenantId,
+        event: {
+          tenantId: payload.tenantId,
+          eventType: 'backup_partial',
+          severity: 'warning',
+          title: 'Backup Completed with Warnings',
+          message: `Snapshot ${payload.runId.slice(0, 8)} completed partially with ${result.warningsCount} warning(s) (${result.issuesCount} issues).`,
+          runId: payload.runId,
+          metadata: {
+            issuesCount: result.issuesCount,
+            projectsCount: result.projectsCount,
+            warningsCount: result.warningsCount
           },
           occurredAt: completedAt
         }

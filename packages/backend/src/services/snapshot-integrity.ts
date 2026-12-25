@@ -1,5 +1,24 @@
+import { timingSafeEqual } from 'node:crypto';
 import { createSha256Stream, type SnapshotManifest } from '@vaults3/shared';
 import { isNotFoundError, type StorageAdapter } from '../storage/index.js';
+
+const MAX_MANIFEST_BYTES = 10 * 1024 * 1024; // 10 MB manifest size guard
+
+function hashesEqualConstantTime(a: string, b: string): boolean {
+  const normA = a.trim().toLowerCase();
+  const normB = b.trim().toLowerCase();
+  if (normA.length !== normB.length || !/^[0-9a-f]+$/.test(normA) || !/^[0-9a-f]+$/.test(normB)) {
+    return false;
+  }
+  return timingSafeEqual(Buffer.from(normA, 'hex'), Buffer.from(normB, 'hex'));
+}
+
+function isSafeArtifactKey(key: string, allowedPrefix: string): boolean {
+  if (!key || key.includes('..') || key.includes('\\') || /[\x00-\x1F\x7F]/.test(key) || key.startsWith('/')) {
+    return false;
+  }
+  return allowedPrefix.length === 0 || key.startsWith(allowedPrefix);
+}
 
 export interface IntegrityMismatchEntry {
   key: string;
@@ -26,13 +45,20 @@ async function computeStreamSha256(
     const stream = await storage.getObjectStream(key);
     const hasher = createSha256Stream();
     const chunks: Buffer[] = [];
+    let collectedBytes = 0;
 
     await new Promise<void>((resolve, reject) => {
       stream.on('error', reject);
       hasher.stream.on('error', reject);
       hasher.stream.on('data', (chunk: Buffer | Uint8Array) => {
         if (collectText) {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          collectedBytes += buf.byteLength;
+          if (collectedBytes > MAX_MANIFEST_BYTES) {
+            stream.destroy(new Error('Manifest exceeds maximum allowed size'));
+            return;
+          }
+          chunks.push(buf);
         }
       });
       hasher.stream.on('end', resolve);
@@ -86,7 +112,7 @@ export class SnapshotIntegrityVerifier {
 
     checkedFiles += 1;
     const manifestHashMatches = params.expectedManifestSha256
-      ? manifestRead.sha256.toLowerCase() === params.expectedManifestSha256.trim().toLowerCase()
+      ? hashesEqualConstantTime(manifestRead.sha256, params.expectedManifestSha256)
       : true;
 
     if (!manifestHashMatches && params.expectedManifestSha256) {
@@ -120,9 +146,15 @@ export class SnapshotIntegrityVerifier {
     }
 
     // Collect every artifact checksum recorded inside manifest.json
+    const snapDirIdx = params.manifestKey.lastIndexOf('/');
+    const allowedPrefix = snapDirIdx >= 0 ? params.manifestKey.slice(0, snapDirIdx + 1) : '';
     const checksumEntries = new Map<string, string>();
     if (manifest.metadataChecksums) {
       for (const [key, expected] of Object.entries(manifest.metadataChecksums)) {
+        if (!isSafeArtifactKey(key, allowedPrefix)) {
+          missingFiles.push(key);
+          continue;
+        }
         checksumEntries.set(key, expected.toLowerCase());
       }
     }
@@ -130,6 +162,10 @@ export class SnapshotIntegrityVerifier {
       for (const project of manifest.projects) {
         if (project.checksums) {
           for (const [key, expected] of Object.entries(project.checksums)) {
+            if (!isSafeArtifactKey(key, allowedPrefix)) {
+              missingFiles.push(key);
+              continue;
+            }
             checksumEntries.set(key, expected.toLowerCase());
           }
         }
@@ -143,7 +179,7 @@ export class SnapshotIntegrityVerifier {
         continue;
       }
       checkedFiles += 1;
-      if (result.sha256.toLowerCase() !== expectedSha) {
+      if (!hashesEqualConstantTime(result.sha256, expectedSha)) {
         mismatchedFiles.push({
           key: artifactKey,
           expectedSha256: expectedSha,

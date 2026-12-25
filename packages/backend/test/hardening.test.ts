@@ -50,7 +50,7 @@ describe('VaultS3 v3 Hardening, Security & Integrity', () => {
     expect(resAuto.headers['x-frame-options']).toBe('DENY');
     expect(resAuto.headers['referrer-policy']).toBe('no-referrer');
     expect(resAuto.headers['cross-origin-resource-policy']).toBe('same-origin');
-    expect(resAuto.headers['permissions-policy']).toBe('camera=(), microphone=(), geolocation=()');
+    expect(resAuto.headers['permissions-policy']).toBe('camera=(), microphone=(), geolocation=(), payment=()');
     expect(resAuto.headers['strict-transport-security']).toBeUndefined();
     expect(typeof resAuto.headers['x-request-id']).toBe('string');
     expect((resAuto.headers['x-request-id'] as string).length).toBeGreaterThan(8);
@@ -71,7 +71,9 @@ describe('VaultS3 v3 Hardening, Security & Integrity', () => {
       fitVerifier: new FitVerifier({ keyOrResolver: TEST_SECRET, expectedAppId: TEST_APP_ID })
     });
     const prodRes = await prodApp.inject({ method: 'GET', url: '/healthz' });
-    expect(prodRes.headers['strict-transport-security']).toBe('max-age=31536000; includeSubDomains');
+    expect(prodRes.headers['strict-transport-security']).toBe('max-age=31536000; includeSubDomains; preload');
+    expect(prodRes.headers['content-security-policy']).toContain("default-src 'none'");
+    expect(prodRes.headers['cross-origin-opener-policy']).toBe('same-origin');
     await prodApp.close();
   });
 

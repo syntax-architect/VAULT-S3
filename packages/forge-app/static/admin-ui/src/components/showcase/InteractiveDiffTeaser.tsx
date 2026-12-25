@@ -13,7 +13,6 @@ interface DiffField {
   snapshotValue: string;
   liveValue: string;
   isDeleted?: boolean;
-  apiWrites: number;
 }
 
 const DIFF_FIELDS: DiffField[] = [
@@ -22,7 +21,6 @@ const DIFF_FIELDS: DiffField[] = [
     label: 'Summary',
     snapshotValue: 'Implement SSO SAML 2.0 assertion replay guard for Enterprise orgs',
     liveValue: 'SSO SAML guard [overwritten by CSV import]',
-    apiWrites: 1,
   },
   {
     id: 'description',
@@ -30,21 +28,18 @@ const DIFF_FIELDS: DiffField[] = [
     snapshotValue: 'Validate InResponseTo + NotOnOrAfter clock skew (±60s) across 3 IdP tenants; attach test matrix v4.',
     liveValue: '(Empty — cleared during bulk edit)',
     isDeleted: true,
-    apiWrites: 1,
   },
   {
     id: 'priority',
     label: 'Priority',
     snapshotValue: 'High',
     liveValue: 'Lowest',
-    apiWrites: 1,
   },
   {
     id: 'assignee',
     label: 'Assignee',
     snapshotValue: 'Priya Nair (deactivated)',
     liveValue: 'Unassigned',
-    apiWrites: 2,
   },
 ];
 
@@ -73,7 +68,7 @@ export const InteractiveDiffTeaser: React.FC<InteractiveDiffTeaserProps> = ({ on
     [selected]
   );
 
-  // Real deterministic estimate: 1 batched issue PUT for standard fields + 1 extra call when mapping fallback user
+  // Deterministic write estimate: 1 batched issue PUT for standard fields + 1 extra call for fallback user mapping
   const estimatedWrites = useMemo(() => {
     const coreFieldsSelected = selected.summary || selected.description || selected.priority;
     let writes = coreFieldsSelected ? 1 : 0;
@@ -84,6 +79,13 @@ export const InteractiveDiffTeaser: React.FC<InteractiveDiffTeaserProps> = ({ on
   }, [selected, fallbackUser]);
 
   const fallbackLabel = FALLBACK_USERS.find((u) => u.id === fallbackUser)?.label ?? '';
+
+  const getSnapDisplay = (field: DiffField) =>
+    field.id === 'assignee' && fallbackUser !== 'unassigned'
+      ? `${fallbackLabel.split(' (')[0]} (mapped from Priya Nair)`
+      : field.id === 'assignee'
+        ? 'Unassigned (skip deactivated user)'
+        : field.snapshotValue;
 
   return (
     <section id="diff-preview" className="vs3-section">
@@ -136,11 +138,12 @@ export const InteractiveDiffTeaser: React.FC<InteractiveDiffTeaserProps> = ({ on
             </select>
           </div>
 
-          <div className="vs3-diff-table-wrap">
+          {/* Desktop side-by-side table (> 680px) */}
+          <div className="vs3-diff-table-wrap vs3-diff-desktop">
             <table className="vs3-diff-table">
               <thead>
                 <tr>
-                  <th style={{ width: 44 }}>Include</th>
+                  <th style={{ width: 64 }}>Include</th>
                   <th style={{ width: 120 }}>Field</th>
                   <th>Snapshot (2026-12-25 02:00 UTC)</th>
                   <th>Live Jira (CORE-1842)</th>
@@ -149,13 +152,6 @@ export const InteractiveDiffTeaser: React.FC<InteractiveDiffTeaserProps> = ({ on
               <tbody>
                 {DIFF_FIELDS.map((field) => {
                   const isChecked = selected[field.id];
-                  const snapDisplay =
-                    field.id === 'assignee' && fallbackUser !== 'unassigned'
-                      ? `${fallbackLabel.split(' (')[0]} (mapped from Priya Nair)`
-                      : field.id === 'assignee'
-                        ? 'Unassigned (skip deactivated user)'
-                        : field.snapshotValue;
-
                   return (
                     <tr key={field.id} className={isChecked ? '' : 'is-unchecked'}>
                       <td>
@@ -169,7 +165,7 @@ export const InteractiveDiffTeaser: React.FC<InteractiveDiffTeaserProps> = ({ on
                       </td>
                       <td style={{ fontWeight: 500, whiteSpace: 'nowrap' }}>{field.label}</td>
                       <td>
-                        <span className="vs3-val-snap">{snapDisplay}</span>
+                        <span className="vs3-val-snap">{getSnapDisplay(field)}</span>
                       </td>
                       <td>
                         <span className={`vs3-val-live ${field.isDeleted ? 'is-deleted' : ''}`}>
@@ -181,6 +177,47 @@ export const InteractiveDiffTeaser: React.FC<InteractiveDiffTeaserProps> = ({ on
                 })}
               </tbody>
             </table>
+          </div>
+
+          {/* Mobile touch-friendly stacked diff cards (<= 680px) */}
+          <div className="vs3-diff-mobile">
+            {DIFF_FIELDS.map((field) => {
+              const isChecked = selected[field.id];
+              return (
+                <label
+                  key={field.id}
+                  className={`vs3-diff-mcard ${isChecked ? 'is-checked' : 'is-unchecked'}`}
+                >
+                  <div className="vs3-diff-mcard-head">
+                    <span className="vs3-diff-mcard-field">{field.label}</span>
+                    <span className="vs3-diff-mcard-tap">
+                      <span className="vs3-diff-mcard-status">
+                        {isChecked ? 'Restore' : 'Skip'}
+                      </span>
+                      <input
+                        type="checkbox"
+                        className="vs3-checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleField(field.id)}
+                        aria-label={`Include ${field.label} in restore`}
+                      />
+                    </span>
+                  </div>
+                  <div className="vs3-diff-mcard-pair">
+                    <div className="vs3-diff-mcard-block">
+                      <span className="vs3-diff-mcard-label">Snapshot</span>
+                      <span className="vs3-val-snap">{getSnapDisplay(field)}</span>
+                    </div>
+                    <div className="vs3-diff-mcard-block">
+                      <span className="vs3-diff-mcard-label">Live Jira</span>
+                      <span className={`vs3-val-live ${field.isDeleted ? 'is-deleted' : ''}`}>
+                        {field.liveValue}
+                      </span>
+                    </div>
+                  </div>
+                </label>
+              );
+            })}
           </div>
 
           <div className="vs3-diff-footer">
@@ -218,7 +255,7 @@ export const InteractiveDiffTeaser: React.FC<InteractiveDiffTeaserProps> = ({ on
 
             <button
               type="button"
-              className="vs3-btn vs3-btn--primary"
+              className="vs3-btn vs3-btn--primary vs3-diff-cta"
               onClick={() => onOpenConsole('restore')}
             >
               <span>Try Full Restore Console</span>
