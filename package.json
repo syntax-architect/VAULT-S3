@@ -1,0 +1,19 @@
+{
+  "name": "vaults3",
+  "version": "0.1.0",
+  "private": true,
+  "description": "BYO-S3 Backup & Granular Restore for Jira Cloud (Atlassian Forge + Forge Remote)",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "dev:backend": "npm run dev --workspace=@vaults3/backend",
+    "dev:ui": "npm run dev --workspace=@vaults3/forge-app"
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "name": "@vaults3/forge-app",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "VaultS3 Atlassian Forge App + Custom UI Admin Panel for Jira Cloud BYO-S3 Backup & Restore",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && vite build --config static/admin-ui/vite.config.ts",
+    "build:forge": "tsc -p tsconfig.json",
+    "build:ui": "vite build --config static/admin-ui/vite.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p static/admin-ui/tsconfig.json --noEmit",
+    "dev:ui": "vite --config static/admin-ui/vite.config.ts",
+    "test": "node -e \"console.log('@vaults3/forge-app: no standalone unit tests (verified via typecheck + build)')\""
+  },
+  "dependencies": {
+    "@fontsource/inter": "^6.0.0",
+    "@fontsource/jetbrains-mono": "^6.0.0",
+    "@gsap/react": "^2.1.2",
+    "cmdk": "^1.1.1",
+    "gsap": "^3.15.1",
+    "lenis": "^1.3.32",
+    "lucide-react": "^1.96.0",
+    "motion": "^15.0.3",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-is": "^19.3.1",
+    "recharts": "^3.11.3",
+    "sonner": "^2.0.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  }
+}
