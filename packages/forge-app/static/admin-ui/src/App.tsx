@@ -3,10 +3,12 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Bell,
   Cloud,
+  CreditCard,
   Database,
   FileCheck2,
   GitCompare,
   Globe,
+  HelpCircle,
   History,
   LayoutDashboard,
   Menu,
@@ -30,6 +32,7 @@ import type {
   RestoreScopeType,
   StorageConnectionDto,
 } from './types';
+import type { LegalDocKey } from './components/legal/legalContent';
 import { BrandIcon, BrandMark } from './components/BrandMark';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
@@ -67,13 +70,34 @@ const SettingsAlerts = lazy(() =>
 const AccessControlPanel = lazy(() =>
   import('./components/AccessControlPanel').then((m) => ({ default: m.AccessControlPanel }))
 );
+const PricingPlans = lazy(() =>
+  import('./components/PricingPlans').then((m) => ({ default: m.PricingPlans }))
+);
+const WalkthroughTour = lazy(() =>
+  import('./components/WalkthroughTour').then((m) => ({ default: m.WalkthroughTour }))
+);
 const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
 );
+const LegalPage = lazy(() =>
+  import('./components/legal/LegalPage').then((m) => ({ default: m.LegalPage }))
+);
 
-type TabKey = 'overview' | 'snapshots' | 'compare' | 'restore' | 'compliance' | 'setup' | 'settings' | 'access';
-type RouteMode = 'showcase' | 'console';
+const TOUR_STORAGE_KEY = 'vaults3_tour_completed_v1';
+const REF_STORAGE_KEY = 'vaults3_pending_ref';
+
+type TabKey = 'overview' | 'snapshots' | 'compare' | 'restore' | 'compliance' | 'setup' | 'settings' | 'access' | 'pricing';
+type RouteMode = 'showcase' | 'console' | 'legal';
 type ThemeMode = 'dark' | 'light';
+
+function parseLegalHash(hash: string): LegalDocKey {
+  const lower = hash.toLowerCase();
+  if (lower.includes('/terms')) return 'terms';
+  if (lower.includes('/dpa')) return 'dpa';
+  if (lower.includes('/security')) return 'security';
+  if (lower.includes('/cookies')) return 'cookies';
+  return 'privacy';
+}
 
 const TAB_LABELS: Record<TabKey, string> = {
   overview: 'Overview',
@@ -84,6 +108,7 @@ const TAB_LABELS: Record<TabKey, string> = {
   setup: 'Storage setup',
   settings: 'Schedules & alerts',
   access: 'Access & sessions',
+  pricing: 'Pricing & referrals',
 };
 
 const BOTTOM_NAV_ITEMS: Array<{ key: TabKey; label: string; icon: React.ReactNode }> = [
@@ -169,8 +194,9 @@ function readInitialTheme(isForge: boolean): ThemeMode {
 }
 
 function readInitialRoute(isForge: boolean): RouteMode {
-  if (isForge) return 'console';
   const hash = window.location.hash.toLowerCase();
+  if (hash.startsWith('#/legal')) return 'legal';
+  if (isForge) return 'console';
   if (hash.startsWith('#/console')) return 'console';
   return 'showcase';
 }
@@ -181,10 +207,58 @@ export const App: React.FC = () => {
 
   const [theme, setTheme] = useState<ThemeMode>(() => readInitialTheme(isForge));
   const [route, setRoute] = useState<RouteMode>(() => readInitialRoute(isForge));
+  const [legalDoc, setLegalDoc] = useState<LegalDocKey>(() => parseLegalHash(window.location.hash));
   const [tab, setTab] = useState<TabKey>('overview');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [cmdkOpen, setCmdkOpen] = useState(false);
   const [cmdkMounted, setCmdkMounted] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourStep, setTourStep] = useState(0);
+
+  // Capture ?ref=VS3-XXXX-YYYY referral code automatically on first visit
+  useEffect(() => {
+    try {
+      const ref = new URLSearchParams(window.location.search).get('ref')?.trim().toUpperCase();
+      if (ref && /^VS3-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(ref)) {
+        window.localStorage.setItem(REF_STORAGE_KEY, ref);
+        toast.success(`Referral code ${ref} captured — 15% off waiting in Pricing & plans!`);
+      }
+    } catch {
+      // ignore storage/URL errors
+    }
+  }, []);
+
+  // Show the guided walkthrough ONCE automatically for first-time Console visitors (never spammy)
+  useEffect(() => {
+    if (route !== 'console') return;
+    try {
+      if (window.localStorage.getItem(TOUR_STORAGE_KEY) !== '1') {
+        const timer = window.setTimeout(() => setTourOpen(true), 600);
+        return () => window.clearTimeout(timer);
+      }
+    } catch {
+      // ignore
+    }
+  }, [route]);
+
+  const dismissTour = useCallback(() => {
+    setTourOpen(false);
+    try {
+      window.localStorage.setItem(TOUR_STORAGE_KEY, '1');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const startTour = useCallback(() => {
+    setTourStep(0);
+    setTab('overview');
+    if (route !== 'console') {
+      setRoute('console');
+      if (!isForge) window.location.hash = '#/console';
+    }
+    setTourOpen(true);
+  }, [route, isForge]);
 
   const [overview, setOverview] = useState<OverviewDto | null>(null);
   const [onboarding, setOnboarding] = useState<OnboardingLinksDto | null>(null);
@@ -253,9 +327,17 @@ export const App: React.FC = () => {
   }, [theme, isForge]);
 
   useEffect(() => {
-    if (isForge) return;
     const onHash = () => {
       const h = window.location.hash.toLowerCase();
+      if (h.startsWith('#/legal')) {
+        setLegalDoc(parseLegalHash(h));
+        setRoute('legal');
+        return;
+      }
+      if (isForge) {
+        setRoute('console');
+        return;
+      }
       setRoute(h.startsWith('#/console') ? 'console' : 'showcase');
     };
     window.addEventListener('hashchange', onHash);
@@ -263,17 +345,24 @@ export const App: React.FC = () => {
   }, [isForge]);
 
   const navigateRoute = useCallback(
-    (next: RouteMode, nextTab?: TabKey) => {
+    (next: RouteMode, nextTab?: TabKey, nextLegalDoc?: LegalDocKey) => {
       if (next === 'console') prefetchOverview();
       if (nextTab) setTab(nextTab);
+      if (nextLegalDoc) setLegalDoc(nextLegalDoc);
       setRoute(next);
       setDrawerOpen(false);
+      if (next === 'legal') {
+        const docKey = nextLegalDoc ?? legalDoc;
+        window.location.hash = `#/legal/${docKey}`;
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        return;
+      }
       if (!isForge) {
         window.location.hash = next === 'console' ? '#/console' : '#/showcase';
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
     },
-    [isForge, prefetchOverview]
+    [isForge, legalDoc, prefetchOverview]
   );
 
   const toggleTheme = useCallback(() => {
@@ -373,12 +462,35 @@ export const App: React.FC = () => {
     { key: 'setup', label: 'Storage setup', icon: <Cloud size={16} strokeWidth={1.5} /> },
     { key: 'settings', label: 'Schedules & alerts', icon: <Settings size={16} strokeWidth={1.5} /> },
     { key: 'access', label: 'Access & sessions', icon: <ShieldCheck size={16} strokeWidth={1.5} /> },
+    { key: 'pricing', label: 'Pricing & referrals', icon: <CreditCard size={16} strokeWidth={1.5} /> },
   ];
 
   return (
     <ErrorBoundary scope="VaultS3" resetKey={route}>
       <AnimatePresence mode="wait">
-        {route === 'showcase' && !isForge ? (
+        {route === 'legal' ? (
+          <motion.div
+            key="legal-route"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2, ease: VAULT_EASE }}
+          >
+            <ErrorBoundary scope="Legal Center" resetKey={legalDoc}>
+              <Suspense fallback={<ViewSkeleton variant="panel" />}>
+                <LegalPage
+                  activeDoc={legalDoc}
+                  onSelectDoc={(docKey) => navigateRoute('legal', undefined, docKey)}
+                  onBackShowcase={() => navigateRoute('showcase')}
+                  onOpenConsole={() => navigateRoute('console', 'overview')}
+                  theme={theme}
+                  onToggleTheme={toggleTheme}
+                  isForge={isForge}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          </motion.div>
+        ) : route === 'showcase' && !isForge ? (
           <motion.div
             key="showcase-route"
             initial={{ opacity: 0 }}
@@ -391,6 +503,7 @@ export const App: React.FC = () => {
               <Suspense fallback={<ViewSkeleton variant="showcase" />}>
                 <ShowcasePage
                   onOpenConsole={(targetTab) => navigateRoute('console', targetTab ?? 'overview')}
+                  onOpenLegal={(docKey) => navigateRoute('legal', undefined, docKey)}
                   theme={theme}
                   onToggleTheme={toggleTheme}
                 />
@@ -479,8 +592,18 @@ export const App: React.FC = () => {
                   </div>
                 </div>
 
-                {!isForge && (
-                  <div style={{ marginTop: 'auto' }}>
+                <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <button
+                    type="button"
+                    className="sidebar-link"
+                    onClick={() => navigateRoute('legal', undefined, 'privacy')}
+                  >
+                    <span className="sidebar-link-icon">
+                      <FileCheck2 size={15} strokeWidth={1.5} />
+                    </span>
+                    <span>Legal &amp; privacy</span>
+                  </button>
+                  {!isForge && (
                     <button
                       type="button"
                       className="sidebar-link"
@@ -491,8 +614,8 @@ export const App: React.FC = () => {
                       </span>
                       <span>Product showcase</span>
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </nav>
 
               <div className="sidebar-footer">
@@ -536,6 +659,16 @@ export const App: React.FC = () => {
                     <StatusDot tone={overview?.activeAnomaly?.triggered ? 'danger' : 'ok'} />
                     {tenantHost}
                   </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={startTour}
+                    title="Open guided walkthrough"
+                    aria-label="Open guided walkthrough"
+                  >
+                    <HelpCircle size={14} strokeWidth={1.6} />
+                    Tour
+                  </button>
                   <button
                     type="button"
                     className="btn-icon"
@@ -582,6 +715,16 @@ export const App: React.FC = () => {
                     aria-label="Quick search"
                   >
                     <Search size={15} strokeWidth={1.6} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={startTour}
+                    title="Open guided walkthrough"
+                    aria-label="Open guided walkthrough"
+                  >
+                    <HelpCircle size={14} strokeWidth={1.6} />
+                    Tour
                   </button>
                   <button
                     type="button"
@@ -888,6 +1031,12 @@ export const App: React.FC = () => {
                           <AccessControlPanel />
                         </Suspense>
                       )}
+
+                      {tab === 'pricing' && (
+                        <Suspense fallback={<ViewSkeleton variant="panel" />}>
+                          <PricingPlans />
+                        </Suspense>
+                      )}
                     </motion.div>
                   </AnimatePresence>
                 </ErrorBoundary>
@@ -1002,6 +1151,15 @@ export const App: React.FC = () => {
                         {runningBackup ? 'Running…' : 'Run backup now'}
                       </button>
 
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-touch"
+                        onClick={() => navigateRoute('legal', undefined, 'privacy')}
+                      >
+                        <FileCheck2 size={15} strokeWidth={1.6} />
+                        Legal &amp; privacy
+                      </button>
+
                       {!isForge && (
                         <button
                           type="button"
@@ -1058,10 +1216,25 @@ export const App: React.FC = () => {
                 openRestoreModal(overview?.recentRuns[0]?.id ?? '', { scope: 'single_issue' });
               }}
               onToggleTheme={toggleTheme}
+              onStartTour={startTour}
             />
           </Suspense>
         </ErrorBoundary>
       )}
+
+      <Suspense fallback={null}>
+        <WalkthroughTour
+          open={tourOpen}
+          stepIndex={tourStep}
+          onStepChange={setTourStep}
+          onNavigateTab={(nextTab) => setTab(nextTab)}
+          onSkip={dismissTour}
+          onComplete={() => {
+            dismissTour();
+            toast.success('Walkthrough complete! Click "Tour" in the top bar anytime to replay it.');
+          }}
+        />
+      </Suspense>
 
       <Toaster position="bottom-right" theme={theme} richColors={false} />
     </ErrorBoundary>

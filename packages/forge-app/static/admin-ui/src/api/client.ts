@@ -15,6 +15,9 @@ import type {
   AuthMeDto,
   BackupRunDto,
   BackupScheduleDto,
+  BillingCatalogDto,
+  BillingCycleMonths,
+  BillingPlanId,
   CompliancePostureDto,
   ConnectStoragePayload,
   CreateAlertChannelPayload,
@@ -24,6 +27,8 @@ import type {
   OrgMemberDto,
   OrgRole,
   OverviewDto,
+  PricingQuoteDto,
+  ReferralSummaryDto,
   RestoreExecutePayload,
   RestoreExecutionResult,
   RestoreHistoryDto,
@@ -1830,6 +1835,206 @@ export const api = {
       { id: 'aud_4', actorAccountId: 'acc_daniel', action: 'compliance.soc2_pdf_exported', resourceType: 'compliance', resourceId: 'VS3-8F4C2A19', details: {}, createdAt: makeDaysAgoIso(1, 14, 10) },
       { id: 'aud_5', actorAccountId: 'acc_hannah', action: 'restore.executed', resourceType: 'restore', resourceId: 'rst_hist_01', details: { itemsRestored: 1, scopeType: 'single_issue' }, createdAt: makeDaysAgoIso(12, 15, 23) },
     ];
+  },
+
+  async getBillingCatalog(): Promise<BillingCatalogDto> {
+    if (API_BASE && !getForgeInvoke()) {
+      return httpJson<BillingCatalogDto>('/api/v1/billing/catalog');
+    }
+    return {
+      currentPlanTier: 'standard',
+      licensedUsers: 84,
+      plans: [
+        {
+          id: 'starter',
+          name: 'Starter',
+          tagline: 'Essential BYO-S3 backups for small teams getting protected fast.',
+          monthlyPriceUsd: 29,
+          includedUsers: 50,
+          ctaLabel: 'Start Starter',
+          features: [
+            'Free forever for up to 10 Jira users',
+            'Automated daily backups to your S3 / R2 / Azure',
+            'Open JSONL.gz format (zero vendor lock-in)',
+            '1-click single-issue dry-run diff & restore',
+            'SHA-256 attachment deduplication',
+            'Email failure alerts',
+          ],
+        },
+        {
+          id: 'pro',
+          name: 'Pro',
+          tagline: 'Full protection, drift analysis & compliance reports for growing orgs.',
+          monthlyPriceUsd: 79,
+          includedUsers: 150,
+          recommended: true,
+          badge: 'Most Popular',
+          ctaLabel: 'Start Pro',
+          features: [
+            'Everything in Starter',
+            '4× daily schedules & custom cron windows',
+            '12-category deep config backup (workflows, permissions, screens)',
+            'Time-Machine Compare & Config Drift Analyzer',
+            'Mass-deletion Anomaly Guard + Slack / Teams / Webhook alerts',
+            '1-click SOC 2 PDF, CSV audit log & SIEM JSON export',
+            'Portable offline air-gapped recovery bundles',
+          ],
+        },
+        {
+          id: 'enterprise',
+          name: 'Enterprise',
+          tagline: 'Maximum immutability, governance & SLA for regulated organizations.',
+          monthlyPriceUsd: 199,
+          includedUsers: 500,
+          badge: 'Ransomware-Ready',
+          ctaLabel: 'Contact / Start Enterprise',
+          features: [
+            'Everything in Pro',
+            'S3 Object Lock (WORM) & BYOK AWS KMS verification',
+            'Organization RBAC roles & instant session revocation',
+            'Custom RPO/RTO SLA monitoring & quarterly drill tracking',
+            'Dedicated onboarding & migration assistance',
+            'Priority support response SLA',
+          ],
+        },
+      ],
+      cycles: [
+        { months: 1, label: 'Monthly', shortLabel: '1 mo', discountPct: 0 },
+        { months: 3, label: '3 Months', shortLabel: '3 mo', discountPct: 10, badge: 'Save 10%' },
+        { months: 6, label: '6 Months', shortLabel: '6 mo', discountPct: 18, badge: 'Save 18%' },
+        { months: 12, label: '12 Months', shortLabel: '12 mo', discountPct: 25, badge: 'Best Value · 25% Off' },
+      ],
+      promos: [
+        { code: 'LAUNCH20', label: 'Launch Special', description: '20% off your first billing cycle on any plan.', discountPct: 20, minCycleMonths: null, allowedPlans: null },
+        { code: 'SAVE15', label: 'Smart Saver', description: '15% off any billing cycle.', discountPct: 15, minCycleMonths: null, allowedPlans: null },
+        { code: 'ANNUAL30', label: 'Annual Founder Deal', description: '30% off 12-month plans.', discountPct: 30, minCycleMonths: 12, allowedPlans: null },
+        { code: 'MIGRATE25', label: 'Switch Offer', description: '25% off switching from Rewind, Revyz, GitProtect, or HYCU.', discountPct: 25, minCycleMonths: null, allowedPlans: ['pro', 'enterprise'] },
+        { code: 'REF15', label: 'Referral Welcome', description: '15% off for invited teams.', discountPct: 15, minCycleMonths: null, allowedPlans: null },
+      ],
+      referralTerms: {
+        referrerCreditUsd: 25,
+        friendDiscountPct: 15,
+      },
+    };
+  },
+
+  async getPricingQuote(
+    planId: BillingPlanId,
+    cycleMonths: BillingCycleMonths,
+    promoCode?: string
+  ): Promise<PricingQuoteDto> {
+    if (API_BASE && !getForgeInvoke()) {
+      const res = await httpJson<{ quote: PricingQuoteDto }>('/api/v1/billing/quote', {
+        method: 'POST',
+        body: JSON.stringify({ planId, cycleMonths, promoCode }),
+      });
+      return res.quote;
+    }
+    const cat = await this.getBillingCatalog();
+    const plan = cat.plans.find((p) => p.id === planId) ?? cat.plans[1]!;
+    const cycle = cat.cycles.find((c) => c.months === cycleMonths) ?? cat.cycles[0]!;
+    const subtotalUsd = Math.round(plan.monthlyPriceUsd * cycle.months * 100) / 100;
+    const cycleDiscountUsd = Math.round(subtotalUsd * (cycle.discountPct / 100) * 100) / 100;
+    const afterCycleUsd = subtotalUsd - cycleDiscountUsd;
+    let applied: string | null = null;
+    let promoPct = 0;
+    let promoUsd = 0;
+    let promoMessage: string | undefined;
+    const clean = promoCode?.trim().toUpperCase();
+    if (clean) {
+      if (/^VS3-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(clean)) {
+        applied = clean;
+        promoPct = cat.referralTerms.friendDiscountPct;
+        promoMessage = `Referral code applied (${promoPct}% off)!`;
+      } else {
+        const spec = cat.promos.find((p) => p.code === clean);
+        if (!spec) promoMessage = `Promo code "${clean}" was not recognized.`;
+        else if (spec.minCycleMonths && cycleMonths < spec.minCycleMonths) promoMessage = `"${spec.code}" requires a ${spec.minCycleMonths}-month cycle.`;
+        else if (spec.allowedPlans && !spec.allowedPlans.includes(planId)) promoMessage = `"${spec.code}" applies to ${spec.allowedPlans.join(' / ')} plans.`;
+        else {
+          applied = spec.code;
+          promoPct = spec.discountPct;
+          promoMessage = `${spec.label} applied (${spec.discountPct}% off).`;
+        }
+      }
+    }
+    if (applied && promoPct > 0) {
+      const tentative = Math.round(afterCycleUsd * (promoPct / 100) * 100) / 100;
+      const cap = Math.round(subtotalUsd * 0.45 * 100) / 100;
+      promoUsd = Math.max(0, Math.min(tentative, Math.round((cap - cycleDiscountUsd) * 100) / 100));
+    }
+    const totalSavingsUsd = Math.round((cycleDiscountUsd + promoUsd) * 100) / 100;
+    const totalUsd = Math.max(0, Math.round((subtotalUsd - totalSavingsUsd) * 100) / 100);
+    return {
+      planId: plan.id,
+      planName: plan.name,
+      cycleMonths,
+      baseMonthlyUsd: plan.monthlyPriceUsd,
+      subtotalUsd,
+      cycleDiscountPct: cycle.discountPct,
+      cycleDiscountUsd,
+      promoCode: applied,
+      promoDiscountPct: promoPct,
+      promoDiscountUsd: promoUsd,
+      effectiveDiscountPct: subtotalUsd > 0 ? Math.round((totalSavingsUsd / subtotalUsd) * 100) : 0,
+      totalUsd,
+      effectiveMonthlyUsd: Math.round((totalUsd / cycleMonths) * 100) / 100,
+      totalSavingsUsd,
+      currency: 'USD',
+      ...(promoMessage ? { promoMessage } : {}),
+    };
+  },
+
+  async getReferralSummary(): Promise<ReferralSummaryDto> {
+    if (API_BASE && !getForgeInvoke()) {
+      return httpJson<ReferralSummaryDto>('/api/v1/billing/referral');
+    }
+    const redeemed = (() => {
+      try {
+        return window.localStorage.getItem('vaults3_demo_redeemed_ref');
+      } catch {
+        return null;
+      }
+    })();
+    return {
+      referralCode: 'VS3-ACME-7K2M',
+      referralUrl: 'https://vaults3.app/?ref=VS3-ACME-7K2M',
+      referrerCreditUsd: 25,
+      friendDiscountPct: 15,
+      totalClicks: 28,
+      totalSignups: 6,
+      convertedCount: 3,
+      creditBalanceUsd: 75,
+      pendingCreditUsd: 50,
+      redeemedCode: redeemed,
+    };
+  },
+
+  async redeemReferralCode(code: string): Promise<{ redeemed: boolean; code: string; friendDiscountPct: number; message: string }> {
+    if (API_BASE && !getForgeInvoke()) {
+      return httpJson('/api/v1/billing/referral/redeem', {
+        method: 'POST',
+        body: JSON.stringify({ code }),
+      });
+    }
+    const cleaned = code.trim().toUpperCase();
+    if (!/^VS3-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(cleaned)) {
+      throw new Error('Invalid referral code format. Expected VS3-XXXX-YYYY.');
+    }
+    if (cleaned === 'VS3-ACME-7K2M') {
+      throw new Error('You cannot redeem your own referral code.');
+    }
+    try {
+      window.localStorage.setItem('vaults3_demo_redeemed_ref', cleaned);
+    } catch {
+      // ignore
+    }
+    return {
+      redeemed: true,
+      code: cleaned,
+      friendDiscountPct: 15,
+      message: `Referral code ${cleaned} applied — you unlocked 15% off!`,
+    };
   },
 };
 

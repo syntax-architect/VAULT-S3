@@ -91,16 +91,12 @@ export const InteractiveDiffTeaser: React.FC<InteractiveDiffTeaserProps> = ({ on
     <section id="diff-preview" className="vs3-section">
       <div className="vs3-container">
         <div className="vs3-section-head">
-          <span className="vs3-section-kicker">
-            <span className="vs3-dot" aria-hidden="true" />
-            <span>Dry-run diff preview</span>
-          </span>
           <h2 className="vs3-section-title">
-            Inspect every field before a single write runs.
+            Preview every field before a write runs.
           </h2>
           <p className="vs3-section-sub">
-            Toggle fields below to test how VaultS3 computes safe, field-level restores and resolves
-            deactivated assignees before touching your live Jira Cloud project.
+            Toggle fields below to see how VaultS3 stages safe, field-level restores and maps
+            deactivated assignees before touching live Jira Cloud data.
           </p>
         </div>
 

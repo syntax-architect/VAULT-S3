@@ -3,11 +3,13 @@ import { Command } from 'cmdk';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Cloud,
+  CreditCard,
   Database,
   FileCheck2,
   FileDown,
   GitCompare,
   Globe,
+  HelpCircle,
   History,
   LayoutDashboard,
   Moon,
@@ -19,7 +21,7 @@ import {
 } from 'lucide-react';
 import { VAULT_EASE } from './MotionPrimitives';
 
-type TabKey = 'overview' | 'snapshots' | 'compare' | 'restore' | 'compliance' | 'setup' | 'settings' | 'access';
+type TabKey = 'overview' | 'snapshots' | 'compare' | 'restore' | 'compliance' | 'setup' | 'settings' | 'access' | 'pricing';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -31,6 +33,7 @@ interface CommandPaletteProps {
   onDownloadPdf: () => void;
   onOpenDryRun: () => void;
   onToggleTheme: () => void;
+  onStartTour?: () => void;
 }
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
@@ -43,6 +46,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onDownloadPdf,
   onOpenDryRun,
   onToggleTheme,
+  onStartTour,
 }) => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -154,6 +158,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     </span>
                     <span className="kbd-chip">8</span>
                   </Command.Item>
+                  <Command.Item onSelect={() => run(() => onNavigate('pricing'))}>
+                    <span className="cmdk-item-left">
+                      <CreditCard size={15} strokeWidth={1.5} />
+                      Pricing &amp; referrals
+                    </span>
+                    <span className="kbd-chip">9</span>
+                  </Command.Item>
                   <Command.Item onSelect={() => run(onOpenShowcase)}>
                     <span className="cmdk-item-left">
                       <Globe size={15} strokeWidth={1.5} />
@@ -163,6 +174,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 </Command.Group>
 
                 <Command.Group heading="Actions">
+                  {onStartTour && (
+                    <Command.Item onSelect={() => run(onStartTour)}>
+                      <span className="cmdk-item-left">
+                        <HelpCircle size={15} strokeWidth={1.5} />
+                        Start guided walkthrough
+                      </span>
+                    </Command.Item>
+                  )}
                   <Command.Item onSelect={() => run(onRunBackup)}>
                     <span className="cmdk-item-left">
                       <Play size={15} strokeWidth={1.5} />

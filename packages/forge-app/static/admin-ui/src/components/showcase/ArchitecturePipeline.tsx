@@ -231,17 +231,12 @@ export const ArchitecturePipeline: React.FC = () => {
     <section id="pipeline" ref={sectionRef} className="vs3-section">
       <div className="vs3-container">
         <div className="vs3-section-head">
-          <span className="vs3-section-kicker">
-            <span className="vs3-dot" aria-hidden="true" />
-            <span>Zero-custody data flow</span>
-          </span>
           <h2 className="vs3-section-title">
             Your issues never rest on our servers.
           </h2>
           <p className="vs3-section-sub">
-            Select any stage to inspect its exact wire payload and security guarantee. Even if
-            VaultS3 is compromised or uninstalled, your archives stay private, immutable, and
-            readable in plain JSONL.
+            Select any stage to inspect its wire payload and guarantee. Even if VaultS3 is
+            uninstalled or compromised, your archives stay private, immutable, and readable.
           </p>
         </div>
 

@@ -6,14 +6,17 @@ import { ArrowRight, FileCheck2 } from 'lucide-react';
 import { BrandMark } from '../BrandMark';
 import { HeroSection } from './HeroSection';
 import { ArchitecturePipeline } from './ArchitecturePipeline';
+import { CapabilitiesBento, FinalCtaBand, MetricsBand } from './CapabilitiesBento';
 import { InteractiveDiffTeaser } from './InteractiveDiffTeaser';
 import { PricingComparison } from './PricingComparison';
+import type { LegalDocKey } from '../legal/legalContent';
 import './showcase.css';
 
 gsap.registerPlugin(ScrollTrigger);
 
 export interface ShowcasePageProps {
   onOpenConsole: (tab?: 'overview' | 'snapshots' | 'restore' | 'setup' | 'settings') => void;
+  onOpenLegal?: (doc: LegalDocKey) => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
 }
@@ -37,6 +40,7 @@ const LenisScrollTriggerSync: React.FC<{ paused: boolean }> = ({ paused }) => {
 
 export const ShowcasePage: React.FC<ShowcasePageProps> = ({
   onOpenConsole,
+  onOpenLegal,
   theme,
   onToggleTheme,
 }) => {
@@ -138,9 +142,12 @@ export const ShowcasePage: React.FC<ShowcasePageProps> = ({
         />
 
         <main>
+          <MetricsBand />
           <ArchitecturePipeline />
+          <CapabilitiesBento onOpenConsole={onOpenConsole} onNavigate={handleNavigate} />
           <InteractiveDiffTeaser onOpenConsole={onOpenConsole} />
           <PricingComparison onLayoutChange={handleLayoutChange} />
+          <FinalCtaBand onOpenConsole={onOpenConsole} onNavigate={handleNavigate} />
         </main>
 
         <footer className="vs3-footer">
@@ -178,7 +185,42 @@ export const ShowcasePage: React.FC<ShowcasePageProps> = ({
 
             <div className="vs3-footer-bottom">
               <span>Zero customer data custody · AWS S3, Cloudflare R2, Azure Blob</span>
-              <span className="vs3-mono">Atlassian Marketplace · Forge 0% revenue-share tier</span>
+              <nav
+                aria-label="Legal links"
+                style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}
+              >
+                {(
+                  [
+                    ['privacy', 'Privacy Policy'],
+                    ['terms', 'Terms & Conditions'],
+                    ['dpa', 'DPA & Sub-Processors'],
+                    ['security', 'Security'],
+                    ['cookies', 'Cookies & AUP'],
+                  ] as Array<[LegalDocKey, string]>
+                ).map(([docKey, label]) => (
+                  <button
+                    key={docKey}
+                    type="button"
+                    onClick={() => {
+                      if (onOpenLegal) {
+                        onOpenLegal(docKey);
+                      } else {
+                        window.location.hash = `#/legal/${docKey}`;
+                      }
+                    }}
+                    style={{
+                      background: 'none',
+                      border: 0,
+                      padding: 0,
+                      color: 'var(--sc-text-secondary)',
+                      fontSize: 12,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
             </div>
           </div>
         </footer>

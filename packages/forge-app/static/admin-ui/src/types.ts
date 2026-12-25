@@ -419,3 +419,79 @@ export interface AuditLogDto {
   details?: Record<string, string | number | boolean | null>;
   createdAt: string;
 }
+
+export type BillingPlanId = 'starter' | 'pro' | 'enterprise';
+export type BillingCycleMonths = 1 | 3 | 6 | 12;
+
+export interface BillingPlanDto {
+  id: BillingPlanId;
+  name: string;
+  tagline: string;
+  monthlyPriceUsd: number;
+  includedUsers: number;
+  recommended?: boolean;
+  ctaLabel: string;
+  features: string[];
+  badge?: string;
+}
+
+export interface BillingCycleDto {
+  months: BillingCycleMonths;
+  label: string;
+  shortLabel: string;
+  discountPct: number;
+  badge?: string;
+}
+
+export interface BillingPromoDto {
+  code: string;
+  label: string;
+  description: string;
+  discountPct: number;
+  minCycleMonths: BillingCycleMonths | null;
+  allowedPlans: BillingPlanId[] | null;
+}
+
+export interface PricingQuoteDto {
+  planId: BillingPlanId;
+  planName: string;
+  cycleMonths: BillingCycleMonths;
+  baseMonthlyUsd: number;
+  subtotalUsd: number;
+  cycleDiscountPct: number;
+  cycleDiscountUsd: number;
+  promoCode: string | null;
+  promoDiscountPct: number;
+  promoDiscountUsd: number;
+  effectiveDiscountPct: number;
+  totalUsd: number;
+  effectiveMonthlyUsd: number;
+  totalSavingsUsd: number;
+  currency: 'USD';
+  promoMessage?: string;
+}
+
+export interface BillingCatalogDto {
+  currentPlanTier: string;
+  licensedUsers: number;
+  plans: BillingPlanDto[];
+  cycles: BillingCycleDto[];
+  promos: BillingPromoDto[];
+  referralTerms: {
+    referrerCreditUsd: number;
+    friendDiscountPct: number;
+  };
+}
+
+export interface ReferralSummaryDto {
+  referralCode: string;
+  referralUrl: string;
+  referrerCreditUsd: number;
+  friendDiscountPct: number;
+  totalClicks: number;
+  totalSignups: number;
+  convertedCount: number;
+  creditBalanceUsd: number;
+  pendingCreditUsd: number;
+  redeemedCode: string | null;
+}

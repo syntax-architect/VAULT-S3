@@ -30,9 +30,12 @@ Our CloudFormation and Terraform templates grant only:
 
 ## 4. Tenant Isolation & Authentication
 
-- Every Forge Remote API request verifies Atlassian's **Forge Invocation Token (FIT / JWT)** signature against Atlassian's public JWKS endpoint.
-- Every database query and background job is strictly scoped by the verified Atlassian `cloudId` / `tenantId`.
-- Cross-tenant access attempts fail closed and return `401`/`404`.
+- **Dual Verified Auth:** Every Forge Remote API request verifies either Atlassian's **Forge Invocation Token (FIT JWT)** against Atlassian's public JWKS or a **Clerk B2B Organization JWT** using asymmetric-only algorithms (`RS256`/`RS384`/`RS512`/`ES256`/`ES384`/`ES512`) with strict issuer, audience/`azp`, expiry, and `org_id` checks.
+- **Database-Level Hardening (Supabase RLS):** Every PostgreSQL table has `ENABLE` and `FORCE ROW LEVEL SECURITY`, zero privileges granted to `anon`/`authenticated`/`PUBLIC`, PostgREST Data API disabled, and pinned `search_path = ''` on all functions.
+- **RBAC & Instant Session Revocation:** Least-privilege roles (`owner`, `admin`, `operator`, `viewer`) with anti-escalation checks, last-owner protection triggers, Svix HMAC-SHA256 webhook verification (5-minute replay window), and server-side session revocation that blocks revoked JWTs immediately before `exp`.
+- **Zero Raw IPs / Tokens:** Client IPs are stored only as keyed HMAC-SHA256 hashes; raw JWTs and cloud credentials are never stored or logged.
+- **Append-Only Audit Logs:** Protected by both PostgreSQL privilege revocation (`REVOKE UPDATE, DELETE, TRUNCATE`) and a `BEFORE UPDATE/DELETE` trigger.
+- Every database query and background job is strictly scoped by verified `tenantId`. Cross-tenant access attempts fail closed and return `401`/`403`/`404`.
 
 ## 5. Safe Granular Restore & Ransomware Protection
 

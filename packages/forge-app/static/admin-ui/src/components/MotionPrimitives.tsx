@@ -9,10 +9,12 @@ export const FadeRise: React.FC<{
   children: React.ReactNode;
   delay?: number;
   className?: string;
+  style?: React.CSSProperties;
   y?: number;
-}> = ({ children, delay = 0, className, y = 10 }) => (
+}> = ({ children, delay = 0, className, style, y = 10 }) => (
   <motion.div
     className={className}
+    style={style}
     initial={{ opacity: 0, y }}
     animate={{ opacity: 1, y: 0 }}
     transition={{ duration: 0.34, delay, ease: VAULT_EASE }}
@@ -24,9 +26,11 @@ export const FadeRise: React.FC<{
 export const StaggerGroup: React.FC<{
   children: React.ReactNode;
   className?: string;
-}> = ({ children, className }) => (
+  style?: React.CSSProperties;
+}> = ({ children, className, style }) => (
   <motion.div
     className={className}
+    style={style}
     initial="hidden"
     animate="visible"
     variants={{
@@ -41,9 +45,11 @@ export const StaggerGroup: React.FC<{
 export const StaggerItem: React.FC<{
   children: React.ReactNode;
   className?: string;
-}> = ({ children, className }) => (
+  style?: React.CSSProperties;
+}> = ({ children, className, style }) => (
   <motion.div
     className={className}
+    style={style}
     variants={{
       hidden: { opacity: 0, y: 8 },
       visible: { opacity: 1, y: 0, transition: { duration: 0.3, ease: VAULT_EASE } },

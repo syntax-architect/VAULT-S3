@@ -161,17 +161,55 @@ export const PricingComparison: React.FC<PricingComparisonProps> = ({ onLayoutCh
     <section id="pricing" className="vs3-section">
       <div className="vs3-container">
         <div className="vs3-section-head">
-          <span className="vs3-section-kicker">
-            <span className="vs3-dot" aria-hidden="true" />
-            <span>Transparent pricing</span>
-          </span>
           <h2 className="vs3-section-title">
-            Stop paying incumbents to store your own backups.
+            Transparent pricing, no storage markup.
           </h2>
           <p className="vs3-section-sub">
-            Over half of legacy backup vendors’ cost is S3 storage markup. Because you bring your own
-            bucket, VaultS3 includes every security, diff, and compliance feature on one simple tier.
+            Legacy vendors charge $400–$520 a month for 100 users largely to cover S3 storage.
+            Bring your own bucket and pick from Starter ($29/mo), Pro ($79/mo), or Enterprise ($199/mo) with 1, 3, 6 &amp; 12-month crafted discounts up to 25% off — plus 15% off &amp; $25 credit referrals.
           </p>
+        </div>
+
+        {/* 3 Plans Summary Strip */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: 12,
+            marginBottom: 24,
+          }}
+        >
+          {[
+            { name: 'Starter', price: '$29/mo', sub: 'Free ≤10 users · Daily BYO-S3 backups', badge: null },
+            { name: 'Pro', price: '$79/mo', sub: '12-cat config · Compare & Drift · SOC 2 PDF', badge: 'Most Popular' },
+            { name: 'Enterprise', price: '$199/mo', sub: 'WORM Object Lock · BYOK KMS · RBAC SLA', badge: 'Ransomware-Ready' },
+          ].map((p) => (
+            <div
+              key={p.name}
+              style={{
+                padding: '16px 18px',
+                borderRadius: 12,
+                border: p.name === 'Pro' ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
+                background: 'var(--bg-surface)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: 15, color: 'var(--text-primary)' }}>{p.name}</strong>
+                {p.badge && (
+                  <span style={{ fontSize: 11, color: p.name === 'Pro' ? 'var(--accent)' : 'var(--text-muted)' }}>
+                    {p.badge}
+                  </span>
+                )}
+              </div>
+              <div className="mono" style={{ fontSize: 22, fontWeight: 600, color: 'var(--text-primary)' }}>
+                {p.price}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{p.sub}</div>
+            </div>
+          ))}
         </div>
 
         <div className="vs3-pricing-controls">
@@ -239,20 +277,18 @@ export const PricingComparison: React.FC<PricingComparisonProps> = ({ onLayoutCh
           </div>
         </div>
 
-        {/* Highlighted Annual Savings Bar */}
         <div className="vs3-savings-banner">
           <div className="vs3-savings-left">
-            <span className="vs3-dot" aria-hidden="true" />
             <span>
-              At <strong className="vs3-tabular">{users} users</strong>, VaultS3 saves you{' '}
+              At <strong className="vs3-tabular">{users} users</strong>, VaultS3 saves{' '}
               <strong className="vs3-savings-amount">
                 {formatUsd(pricing.rewindLowSaveAnnual)}–{formatUsd(pricing.rewindSaveAnnual)}
               </strong>{' '}
-              every year vs Rewind Backups.
+              per year compared with Rewind Backups.
             </span>
           </div>
           <span className="vs3-savings-meta">
-            {billing === 'annual' ? 'Billed 10 months/yr' : 'Switch to Annual for 2 months free'}
+            {billing === 'annual' ? 'Annual billing · 10 months price' : 'Switch to annual for 2 months free'}
           </span>
         </div>
 
@@ -260,7 +296,6 @@ export const PricingComparison: React.FC<PricingComparisonProps> = ({ onLayoutCh
           <div className="vs3-price-card is-featured">
             <div className="vs3-price-vendor">
               <span>VaultS3</span>
-              <span className="vs3-price-tag">BYO-S3 incl.</span>
             </div>
             <div className="vs3-price-amount">
               {pricing.vs3Display === 0 ? 'Free' : formatUsd(pricing.vs3Display)}

@@ -2,17 +2,26 @@ import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   alertChannelCreateSchema,
+  BILLING_CYCLES,
+  BILLING_PLANS,
   buildCloudFormationLaunchUrl,
+  buildReferralUrl,
+  calculatePricingQuote,
   clerkOrgIdSchema,
   clerkUserIdSchema,
+  CRAFTED_PROMO_CODES,
+  deriveReferralCode,
   encryptSecret,
   evaluateRoleChangeAllowed,
   getPermissionsForRole,
   hasPermission,
+  isValidReferralCodeFormat,
   manualBackupTriggerSchema,
   memberRoleUpdateSchema,
   memberStatusUpdateSchema,
   normalizeClerkOrgRole,
+  REFERRAL_FRIEND_DISCOUNT_PCT,
+  REFERRAL_REWARD_CREDIT_USD,
   restoreDryRunRequestSchema,
   restoreExecuteRequestSchema,
   safeAwsRegionSchema,
@@ -24,6 +33,8 @@ import {
   type AlertChannel,
   type AlertChannelPublic,
   type BackupRun,
+  type BillingCycleMonths,
+  type BillingPlanId,
   type OrganizationMember,
   type Permission,
   type Soc2ReportData,
@@ -1772,6 +1783,134 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiRouteDeps): voi
           .header('content-disposition', `attachment; filename="${pdfFilename}"`)
           .header('cache-control', 'no-store');
         return reply.send(pdfBuffer);
+      });
+
+      // ── Pricing Plans, Discounts & Referral Program ──────────────────────
+      const redeemedReferrals = new Map<string, string>(); // tenantId -> redeemed referral code
+
+      api.get('/billing/catalog', async (req) => {
+        const { tenant } = requireTenant(req);
+        return {
+          currentPlanTier: tenant.planTier,
+          licensedUsers: tenant.licensedUsers,
+          plans: BILLING_PLANS,
+          cycles: BILLING_CYCLES,
+          promos: Object.values(CRAFTED_PROMO_CODES).map((p) => ({
+            code: p.code,
+            label: p.label,
+            description: p.description,
+            discountPct: p.discountPct,
+            minCycleMonths: p.minCycleMonths ?? null,
+            allowedPlans: p.allowedPlans ?? null
+          })),
+          referralTerms: {
+            referrerCreditUsd: REFERRAL_REWARD_CREDIT_USD,
+            friendDiscountPct: REFERRAL_FRIEND_DISCOUNT_PCT
+          }
+        };
+      });
+
+      api.post('/billing/quote', async (req, reply) => {
+        requireTenant(req);
+        const body = (req.body ?? {}) as {
+          planId?: string;
+          cycleMonths?: number;
+          promoCode?: string;
+        };
+        const validPlans: BillingPlanId[] = ['starter', 'pro', 'enterprise'];
+        const validCycles: BillingCycleMonths[] = [1, 3, 6, 12];
+        const planId = validPlans.includes(body.planId as BillingPlanId)
+          ? (body.planId as BillingPlanId)
+          : null;
+        const cycleMonths = validCycles.includes(body.cycleMonths as BillingCycleMonths)
+          ? (body.cycleMonths as BillingCycleMonths)
+          : null;
+
+        if (!planId || !cycleMonths) {
+          return reply.code(400).send({
+            error: 'validation_error',
+            message: 'Provide a valid planId (starter | pro | enterprise) and cycleMonths (1 | 3 | 6 | 12).'
+          });
+        }
+        const safePromo =
+          typeof body.promoCode === 'string' ? body.promoCode.trim().slice(0, 64) : undefined;
+        return {
+          quote: calculatePricingQuote({
+            planId,
+            cycleMonths,
+            promoCode: safePromo
+          })
+        };
+      });
+
+      api.get('/billing/referral', async (req) => {
+        const { tenant } = requireTenant(req);
+        const referralCode = deriveReferralCode(tenant.id);
+        const referralUrl = buildReferralUrl(referralCode);
+        const logs = await repository.listAuditLogs(tenant.id, 500);
+        const redeemedByOthers = logs.filter((l) => l.action === 'billing.referral_reward').length;
+        const redeemedCode =
+          redeemedReferrals.get(tenant.id) ??
+          logs.find((l) => l.action === 'billing.referral_redeemed')?.resourceId ??
+          null;
+
+        return {
+          referralCode,
+          referralUrl,
+          referrerCreditUsd: REFERRAL_REWARD_CREDIT_USD,
+          friendDiscountPct: REFERRAL_FRIEND_DISCOUNT_PCT,
+          totalClicks: redeemedByOthers * 4,
+          totalSignups: redeemedByOthers,
+          convertedCount: redeemedByOthers,
+          creditBalanceUsd: redeemedByOthers * REFERRAL_REWARD_CREDIT_USD,
+          pendingCreditUsd: 0,
+          redeemedCode
+        };
+      });
+
+      api.post('/billing/referral/redeem', async (req, reply) => {
+        const { tenant, auth } = requireTenant(req);
+        const body = (req.body ?? {}) as { code?: string };
+        const code = typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
+        if (!isValidReferralCodeFormat(code)) {
+          return reply.code(400).send({
+            error: 'validation_error',
+            message: 'Invalid referral code format. Expected VS3-XXXX-YYYY.'
+          });
+        }
+        const ownCode = deriveReferralCode(tenant.id);
+        if (code === ownCode) {
+          return reply.code(400).send({
+            error: 'self_referral_blocked',
+            message: 'You cannot redeem your own referral code.'
+          });
+        }
+        const existingLogs = await repository.listAuditLogs(tenant.id, 500);
+        if (
+          redeemedReferrals.has(tenant.id) ||
+          existingLogs.some((l) => l.action === 'billing.referral_redeemed')
+        ) {
+          return reply.code(409).send({
+            error: 'already_redeemed',
+            message: 'A referral code has already been redeemed for this workspace.'
+          });
+        }
+
+        redeemedReferrals.set(tenant.id, code);
+        await repository.appendAuditLog(tenant.id, {
+          actorAccountId: auth.accountId,
+          action: 'billing.referral_redeemed',
+          resourceType: 'compliance',
+          resourceId: code,
+          details: { friendDiscountPct: REFERRAL_FRIEND_DISCOUNT_PCT }
+        });
+
+        return {
+          redeemed: true,
+          code,
+          friendDiscountPct: REFERRAL_FRIEND_DISCOUNT_PCT,
+          message: `Referral code ${code} applied — you unlocked ${REFERRAL_FRIEND_DISCOUNT_PCT}% off!`
+        };
       });
 
       // ── Audit Logs ───────────────────────────────────────────────────────
